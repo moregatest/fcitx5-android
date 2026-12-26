@@ -56,6 +56,27 @@ android {
         @Suppress("UnstableApiUsage")
         generateLocaleConfig = true
     }
+
+    sourceSets["main"].assets.directories.add(
+        layout.buildDirectory.asFile.get().resolve("generated/tianyinRimeAssets").absolutePath
+    )
+}
+
+val syncTianyinRimeAssets = tasks.register<Sync>("syncTianyinRimeAssets") {
+    val externalRimeDir = rootProject.projectDir.resolve("../rime_config")
+    into(layout.buildDirectory.asFile.get().resolve("generated/tianyinRimeAssets/tianyin_rime"))
+    if (externalRimeDir.exists() && externalRimeDir.isDirectory) {
+        from(externalRimeDir) {
+            include("*.yaml")
+        }
+    }
+}
+
+tasks.matching {
+    (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
+        it.name == "generateDataDescriptor"
+}.configureEach {
+    dependsOn(syncTianyinRimeAssets)
 }
 
 fcitxComponent {

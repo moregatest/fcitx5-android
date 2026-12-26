@@ -96,6 +96,15 @@ class MainActivity : AppCompatActivity() {
         return navController.navigateUp() || super.onSupportNavigateUp() || moveTaskToBack(false)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 使用者從外部系統切換回別家輸入法後再回天音 App 時，若尚未略過且未完成設定仍自動導引
+        val isAudioIntent = intent?.getBooleanExtra(EXTRA_REQUEST_RECORD_AUDIO, false) == true
+        if (!isAudioIntent && SetupActivity.shouldShowUp(this)) {
+            startActivity<SetupActivity>()
+        }
+    }
+
     private fun processIntent(intent: Intent?): Boolean {
         val requestAudio = intent?.getBooleanExtra(EXTRA_REQUEST_RECORD_AUDIO, false) == true
         if (requestAudio) {
@@ -105,7 +114,7 @@ class MainActivity : AppCompatActivity() {
         }
         val action = intent?.action ?: return requestAudio
         when (action) {
-            Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
+            Intent.ACTION_MAIN -> if (!requestAudio && SetupActivity.shouldShowUp(this)) {
                 startActivity<SetupActivity>()
             }
             Intent.ACTION_VIEW -> intent.data?.let {
