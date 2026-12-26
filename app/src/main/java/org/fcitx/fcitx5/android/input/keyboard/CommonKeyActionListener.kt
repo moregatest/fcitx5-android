@@ -9,6 +9,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxAPI
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeyStates
+import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
@@ -66,9 +69,18 @@ class CommonKeyActionListener :
 
     // there should be a new fcitx API for this
     private suspend fun FcitxAPI.commitAndReset() {
+        val hasPreedit = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
+        if (inputMethodEntryCached.uniqueName == "rime") {
+            // RIME fluency_editor 下 select(0) 後直接 reset() 會清空未上屏組字；
+            // 改送 Return 讓引擎乾淨上屏整段前文，且不無條件 reset()
+            if (hasPreedit) {
+                sendKey(KeySym(FcitxKeyMapping.FcitxKey_Return), KeyStates.Virtual)
+            }
+            return
+        }
         if (inputMethodEntryCached.languageCode.startsWith("zh")) {
             // Chinese: select 1st candidate, except prediction candidates
-            if (clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()) {
+            if (hasPreedit) {
                 // preedit not empty, maybe there are candidates to select ...
                 select(0)
             }

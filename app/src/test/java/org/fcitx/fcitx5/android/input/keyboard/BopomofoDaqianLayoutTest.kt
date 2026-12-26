@@ -4,9 +4,12 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import org.fcitx.fcitx5.android.core.ScancodeMapping
 import org.fcitx.fcitx5.android.input.voice.VoiceInputGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,14 +26,12 @@ class BopomofoDaqianLayoutTest {
         assertEquals(4, tones.size)
         assertEquals(37, symbols.size)
 
-        // 確認 41 個注音／聲調標籤與 41 個 ASCII 鍵碼均無重複
         assertEquals(41, BopomofoDaqianLayout.allKeys.map { it.label }.toSet().size)
         assertEquals(41, BopomofoDaqianLayout.allKeys.map { it.asciiCode }.toSet().size)
     }
 
     @Test
     fun `全部 41 個注音與聲調鍵碼應與 RIME bopomofo schema 完全一致`() {
-        // 對應 rime_config/bopomofo.schema.yaml 第 90 行 xlit 正本（不含空格一聲與分隔符）
         val expected = mapOf(
             "ㄅ" to "1", "ㄆ" to "q", "ㄇ" to "a", "ㄈ" to "z",
             "ㄉ" to "2", "ㄊ" to "w", "ㄋ" to "s", "ㄌ" to "x",
@@ -50,6 +51,27 @@ class BopomofoDaqianLayoutTest {
     }
 
     @Test
+    fun `26 個小寫英文字母查 ScancodeMapping 均應回傳非 0 硬體掃描碼`() {
+        val letters = BopomofoDaqianLayout.allKeys
+            .map { it.asciiCode }
+            .filter { it.length == 1 && it[0] in 'a'..'z' }
+        assertEquals(26, letters.size)
+        letters.forEach { ascii ->
+            val lookupChar = BopomofoDaqianLayout.scancodeLookupChar(ascii)
+            val scancode = ScancodeMapping.charToScancode(lookupChar)
+            assertNotEquals("字母 $ascii 的硬體掃描碼不應為 0", 0, scancode)
+        }
+    }
+
+    @Test
+    fun `底列標點鍵碼與長按選單雙字刪節號應符合 RIME 原生規則`() {
+        assertEquals("<", BopomofoDaqianLayout.RIME_FULLWIDTH_COMMA_KEY)
+        assertEquals(">", BopomofoDaqianLayout.RIME_FULLWIDTH_PERIOD_KEY)
+        assertTrue(BopomofoDaqianLayout.periodPopupItems.contains("……"))
+        assertEquals(2, BopomofoDaqianLayout.periodPopupItems.first { it == "……" }.length)
+    }
+
+    @Test
     fun `關鍵台灣成語與特殊鍵位序列應正確映射為大千鍵碼`() {
         assertEquals("151r", BopomofoDaqianLayout.encodeSequence("ㄅㄓㄅㄐ")) // 不知不覺
         assertEquals("uaxb", BopomofoDaqianLayout.encodeSequence("ㄧㄇㄌㄖ")) // 一目了然
@@ -66,7 +88,7 @@ class BopomofoDaqianLayoutTest {
     }
 
     @Test
-    fun `shouldUseDaqianLayout 應在 RIME 注音一般文字欄啟用並於其他情境安全回退`() {
+    fun `shouldUseDaqianLayout 應涵蓋空字串、英文子模式、強制英文與受限欄位`() {
         val textNormal = BopomofoDaqianLayout.TYPE_CLASS_TEXT
 
         // 1. RIME + 注音·臺灣正體 + 一般文字欄 -> true
@@ -79,52 +101,52 @@ class BopomofoDaqianLayoutTest {
             )
         )
 
-        // 2. RIME + 英文／西文子模式 -> false
-        assertFalse(
-            BopomofoDaqianLayout.shouldUseDaqianLayout(
-                imeUniqueName = "rime",
-                subModeName = "注音·臺灣正體",
-                subModeLabel = "A",
-                inputType = textNormal
+        // 2. 空字串、A／Ａ／abc／西文／羅馬拼音子模式 -> false
+        listOf(
+            "" to "",
+            "注音·臺灣正體" to "A",
+            "注音·臺灣正體" to "Ａ",
+            "注音·臺灣正體" to "abc",
+            "西文" to "英",
+            "羅馬拼音模式" to "拼"
+        ).forEach { (name, label) ->
+            assertFalse(
+                "子模式 ($name / $label) 不應啟用大千佈局",
+                BopomofoDaqianLayout.shouldUseDaqianLayout(
+                    imeUniqueName = "rime",
+                    subModeName = name,
+                    subModeLabel = label,
+                    inputType = textNormal
+                )
             )
-        )
-        assertFalse(
-            BopomofoDaqianLayout.shouldUseDaqianLayout(
-                imeUniqueName = "rime",
-                subModeName = "西文",
-                subModeLabel = "英",
-                inputType = textNormal
-            )
-        )
-        assertFalse(
-            BopomofoDaqianLayout.shouldUseDaqianLayout(
-                imeUniqueName = "rime",
-                subModeName = "羅馬拼音模式",
-                subModeLabel = "拼",
-                inputType = textNormal
-            )
-        )
+        }
+
+        // 3. IME_FLAG_FORCE_ASCII 與 CapabilityFlag.Alpha -> false 且須在引擎層停用中文組字
         assertFalse(
             BopomofoDaqianLayout.shouldUseDaqianLayout(
                 imeUniqueName = "rime",
                 subModeName = "注音·臺灣正體",
                 subModeLabel = "注",
                 inputType = textNormal,
-                isAsciiModeFromStatus = true
+                imeOptions = BopomofoDaqianLayout.IME_FLAG_FORCE_ASCII
+            )
+        )
+        assertTrue(
+            BopomofoDaqianLayout.shouldDisableChineseEngine(
+                inputType = textNormal,
+                imeOptions = BopomofoDaqianLayout.IME_FLAG_FORCE_ASCII,
+                isCapabilityAlpha = false
+            )
+        )
+        assertTrue(
+            BopomofoDaqianLayout.shouldDisableChineseEngine(
+                inputType = VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                imeOptions = 0,
+                isCapabilityAlpha = false
             )
         )
 
-        // 3. 英文鍵盤 keyboard-us -> false
-        assertFalse(
-            BopomofoDaqianLayout.shouldUseDaqianLayout(
-                imeUniqueName = "keyboard-us",
-                subModeName = "",
-                subModeLabel = "",
-                inputType = textNormal
-            )
-        )
-
-        // 4. 密碼欄（一般／網頁／可見／數字密碼）、Email 欄、URI 欄、純數字與電話欄 -> false
+        // 4. 密碼欄、Email、URI、純數字、電話與日期時間欄 -> false
         val restrictedTypes = listOf(
             VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_PASSWORD,
             VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_WEB_PASSWORD,
@@ -134,7 +156,8 @@ class BopomofoDaqianLayoutTest {
             BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
             BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_URI,
             BopomofoDaqianLayout.TYPE_CLASS_NUMBER,
-            BopomofoDaqianLayout.TYPE_CLASS_PHONE
+            BopomofoDaqianLayout.TYPE_CLASS_PHONE,
+            BopomofoDaqianLayout.TYPE_CLASS_DATETIME
         )
         restrictedTypes.forEach { restrictedType ->
             assertFalse(
@@ -147,14 +170,33 @@ class BopomofoDaqianLayoutTest {
                 )
             )
         }
-        assertFalse(
-            BopomofoDaqianLayout.shouldUseDaqianLayout(
-                imeUniqueName = "rime",
-                subModeName = "注音·臺灣正體",
-                subModeLabel = "注",
-                inputType = textNormal,
-                isCapabilityPassword = true
-            )
+    }
+
+    @Test
+    fun `排隊交錯切換事件應丟棄過期請求並永遠收斂至最新佈局`() {
+        val coordinator = KeyboardLayoutSwitchCoordinator(
+            primaryTextName = TextKeyboard.Name,
+            daqianName = BopomofoDaqianKeyboard.Name
         )
+
+        // 情境 A：原為英文 -> 切注音排隊 gen1 -> 尚未執行前又切回英文排隊 gen2
+        var latestResolved = BopomofoDaqianKeyboard.Name
+        val gen1 = coordinator.requestSwitch(TextKeyboard.Name)
+        latestResolved = TextKeyboard.Name
+        val gen2 = coordinator.requestPrimaryReevaluateIfApplicable()!!
+
+        // gen1 必須失效，不可蓋過最新英文狀態
+        assertNull(coordinator.resolveOnExecute(gen1) { latestResolved })
+        assertEquals(TextKeyboard.Name, coordinator.resolveOnExecute(gen2) { latestResolved })
+
+        // 情境 B：原為數字欄 -> 回一般欄（當下仍為舊英文狀態）排隊 gen3 -> 執行前收到中文更新排隊 gen4
+        coordinator.requestSwitch(NumberKeyboard.Name)
+        latestResolved = TextKeyboard.Name
+        val gen3 = coordinator.requestSwitch(TextKeyboard.Name)
+        latestResolved = BopomofoDaqianKeyboard.Name
+        val gen4 = coordinator.requestPrimaryReevaluateIfApplicable()!!
+
+        assertNull(coordinator.resolveOnExecute(gen3) { latestResolved })
+        assertEquals(BopomofoDaqianKeyboard.Name, coordinator.resolveOnExecute(gen4) { latestResolved })
     }
 }

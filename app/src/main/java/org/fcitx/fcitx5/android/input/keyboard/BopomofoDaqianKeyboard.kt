@@ -11,6 +11,7 @@ import android.view.View
 import androidx.annotation.Keep
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.InputMethodEntry
+import org.fcitx.fcitx5.android.core.ScancodeMapping
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -19,7 +20,8 @@ import splitties.views.imageResource
 
 /**
  * 天音 41 鍵標準大千注音鍵盤（4 排注音＋1 排底列功能控制，共 5 排）
- * 所有注音與聲調鍵均以小寫 ASCII 透過 FcitxKeyAction 送往 RIME bopomofo_tw，絕不受大寫狀態干擾。
+ * 所有注音與聲調鍵均以小寫 ASCII 透過 FcitxKeyAction 送往 RIME bopomofo_tw，
+ * 查硬體掃描碼時以大寫查詢以保留非 0 Scancode，且絕不受大寫狀態干擾。
  */
 @SuppressLint("ViewConstructor")
 class BopomofoDaqianKeyboard(
@@ -34,6 +36,13 @@ class BopomofoDaqianKeyboard(
         private const val ROW2_3_KEY_WIDTH = 0.1f
         private const val ROW4_KEY_WIDTH = 0.088f
         private const val ROW4_BACKSPACE_WIDTH = 0.12f
+
+        private fun fcitxDaqianAction(asciiCode: String): KeyAction.FcitxKeyAction {
+            val scancode = ScancodeMapping.charToScancode(
+                BopomofoDaqianLayout.scancodeLookupChar(asciiCode)
+            )
+            return KeyAction.FcitxKeyAction(act = asciiCode, code = scancode)
+        }
 
         private fun daqianKey(spec: DaqianKeySpec, percentWidth: Float): KeyDef {
             val variant = if (spec.isTone) Variant.Alternative else Variant.Normal
@@ -50,8 +59,8 @@ class BopomofoDaqianKeyboard(
                         variant = variant
                     ),
                     behaviors = setOf(
-                        KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(spec.asciiCode)),
-                        // 上滑直接提交數字或減號，避免被 RIME 注音引擎攔截
+                        KeyDef.Behavior.Press(fcitxDaqianAction(spec.asciiCode)),
+                        // 依全域滑動符號方向偏好（預設下滑）安全提交數字或減號，不丟棄現有組字
                         KeyDef.Behavior.Swipe(KeyAction.CommitAction(altDigit))
                     ),
                     popup = arrayOf(
@@ -68,7 +77,7 @@ class BopomofoDaqianKeyboard(
                         variant = variant
                     ),
                     behaviors = setOf(
-                        KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(spec.asciiCode))
+                        KeyDef.Behavior.Press(fcitxDaqianAction(spec.asciiCode))
                     ),
                     popup = arrayOf(
                         KeyDef.Popup.Preview(spec.label)
@@ -77,7 +86,7 @@ class BopomofoDaqianKeyboard(
             }
         }
 
-        // 底列中文逗號鍵：直接提交全形「，」，絕不送英文 ',' 干擾第 4 排「ㄝ」鍵
+        // 底列中文逗號鍵：送 RIME 原生 '<' 鍵碼，由 RIME punctuator 自動提交整段前文並輸出全形「，」，不干擾第 4 排「ㄝ」鍵
         private fun zhCommaKey(): KeyDef = KeyDef(
             appearance = KeyDef.Appearance.ImageText(
                 displayText = "，",
@@ -87,7 +96,9 @@ class BopomofoDaqianKeyboard(
                 src = R.drawable.ic_baseline_tag_faces_24
             ),
             behaviors = setOf(
-                KeyDef.Behavior.Press(KeyAction.CommitAction("，"))
+                KeyDef.Behavior.Press(
+                    fcitxDaqianAction(BopomofoDaqianLayout.RIME_FULLWIDTH_COMMA_KEY)
+                )
             ),
             popup = arrayOf(
                 KeyDef.Popup.Preview("，"),
@@ -113,7 +124,7 @@ class BopomofoDaqianKeyboard(
             )
         )
 
-        // 底列中文句號鍵：直接提交全形「。」，長按提供常用繁體中文標點
+        // 底列中文句號鍵：送 RIME 原生 '>' 鍵碼輸出全形「。」且保留前文；長按提供常用繁體中文標點（含雙字「……」）
         private fun zhPeriodKey(): KeyDef = KeyDef(
             appearance = KeyDef.Appearance.Text(
                 displayText = "。",
@@ -122,13 +133,13 @@ class BopomofoDaqianKeyboard(
                 variant = Variant.Alternative
             ),
             behaviors = setOf(
-                KeyDef.Behavior.Press(KeyAction.CommitAction("。"))
+                KeyDef.Behavior.Press(
+                    fcitxDaqianAction(BopomofoDaqianLayout.RIME_FULLWIDTH_PERIOD_KEY)
+                )
             ),
             popup = arrayOf(
                 KeyDef.Popup.Preview("。"),
-                KeyDef.Popup.Keyboard.Explicit(
-                    arrayOf("。", "，", "、", "？", "！", "：", "；", "……")
-                )
+                KeyDef.Popup.Keyboard.Explicit(BopomofoDaqianLayout.periodPopupItems)
             )
         )
 
@@ -169,6 +180,18 @@ class BopomofoDaqianKeyboard(
     init {
         updateLangSwitchKey(showLangSwitchKey.getValue())
         showLangSwitchKey.registerOnChangeListener(showLangSwitchKeyListener)
+    }
+
+    override fun onAction(action: KeyAction, source: KeyActionListener.Source) {
+        // 長按「。」彈出選單送出的標點（含雙字「……」）統一轉為安全 CommitAction，不走單字元 FcitxKeyAction
+        val transformed = if (
+            source == KeyActionListener.Source.Popup && action is KeyAction.FcitxKeyAction
+        ) {
+            KeyAction.CommitAction(action.act)
+        } else {
+            action
+        }
+        super.onAction(transformed, source)
     }
 
     override fun onReturnDrawableUpdate(returnDrawable: Int) {

@@ -68,6 +68,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
+import org.fcitx.fcitx5.android.input.keyboard.BopomofoDaqianLayout
 import org.fcitx.fcitx5.android.input.voice.VoiceInputGuard
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
 import org.fcitx.fcitx5.android.input.voice.VoiceState
@@ -229,6 +230,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         setInputView(newInputView)
         inputDeviceMgr.setInputView(newInputView)
         inputView = newInputView
+        // 切換深淺主題重建視圖時，若已有作用中欄位則重播欄位與能力旗標，避免誤退回英文鍵帽
+        currentInputEditorInfo?.let { info ->
+            if (inputDeviceMgr.isVirtualKeyboard) {
+                newInputView.startInput(info, capabilityFlags, false)
+            }
+        }
         return newInputView
     }
 
@@ -839,7 +846,17 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // right cursor position, try to workaround this would simply introduce more bugs.
         selection.resetTo(attribute.initialSelStart, attribute.initialSelEnd)
         resetComposingState()
-        val flags = CapabilityFlags.fromEditorInfo(attribute)
+        val baseFlags = CapabilityFlags.fromEditorInfo(attribute)
+        val flags = if (BopomofoDaqianLayout.shouldDisableChineseEngine(
+                inputType = attribute.inputType,
+                imeOptions = attribute.imeOptions,
+                isCapabilityAlpha = baseFlags.has(CapabilityFlag.Alpha)
+            )
+        ) {
+            CapabilityFlags(baseFlags.flags or CapabilityFlag.Disable.flag)
+        } else {
+            baseFlags
+        }
         capabilityFlags = flags
         // EditorInfo may change between onStartInput and onStartInputView
         inputDeviceMgr.notifyOnStartInput(attribute)

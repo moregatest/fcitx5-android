@@ -18,7 +18,7 @@ data class DaqianKeySpec(
 
 object BopomofoDaqianLayout {
 
-    // 與 android.text.InputType 定義一致，方便純 JVM 單元測試直接覆蓋所有欄位變體
+    // 與 android.text.InputType / EditorInfo 定義一致，方便純 JVM 單元測試直接覆蓋所有欄位變體
     const val TYPE_MASK_CLASS = VoiceInputGuard.TYPE_MASK_CLASS
     const val TYPE_MASK_VARIATION = VoiceInputGuard.TYPE_MASK_VARIATION
     const val TYPE_CLASS_TEXT = VoiceInputGuard.TYPE_CLASS_TEXT
@@ -28,6 +28,18 @@ object BopomofoDaqianLayout {
     const val TYPE_TEXT_VARIATION_URI = 0x00000010
     const val TYPE_TEXT_VARIATION_EMAIL_ADDRESS = 0x00000020
     const val TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS = 0x000000d0
+    const val IME_FLAG_FORCE_ASCII = -0x80000000 // 0x80000000
+
+    /**
+     * RIME bopomofo.schema.yaml 原生底列標點鍵碼（不干擾第 4 排 ',' ㄝ 與 '.' ㄡ）
+     */
+    const val RIME_FULLWIDTH_COMMA_KEY = "<"
+    const val RIME_FULLWIDTH_PERIOD_KEY = ">"
+
+    /**
+     * 長按「。」提供的繁體中文常用標點（含雙字刪節號「……」）
+     */
+    val periodPopupItems: Array<String> = arrayOf("。", "，", "、", "？", "！", "：", "；", "……")
 
     /**
      * 標準台灣 41 鍵大千注音（37 注音符號＋4 聲調），4 排鍵數：11 / 10 / 10 / 10
@@ -94,7 +106,7 @@ object BopomofoDaqianLayout {
     val labelToAscii: Map<String, String> = allKeys.associate { it.label to it.asciiCode }
 
     /**
-     * 將注音／聲調序列轉為標準大千 ASCII 鍵碼序列（不含空格等非大千字元時拋出例外）
+     * 將注音／聲調序列轉為標準大千 ASCII 鍵碼序列
      */
     fun encodeSequence(bopomofoSequence: String): String = buildString {
         for (ch in bopomofoSequence) {
@@ -106,6 +118,11 @@ object BopomofoDaqianLayout {
     }
 
     /**
+     * 查硬體掃描碼時 26 個小寫字母須轉為大寫（ScancodeMapping 僅收錄大寫字母），act 仍保持小寫
+     */
+    fun scancodeLookupChar(asciiKey: String): Char = asciiKey[0].uppercaseChar()
+
+    /**
      * 判斷目前輸入法與欄位是否應自動啟用 41 鍵大千注音佈局
      */
     fun shouldUseDaqianLayout(
@@ -113,26 +130,42 @@ object BopomofoDaqianLayout {
         subModeName: String,
         subModeLabel: String,
         inputType: Int,
+        imeOptions: Int = 0,
         isCapabilityPassword: Boolean = false,
+        isCapabilityAlpha: Boolean = false,
         isAsciiModeFromStatus: Boolean = false
     ): Boolean {
         if (imeUniqueName != "rime") return false
         if (isAsciiModeFromStatus) return false
+        if ((imeOptions and IME_FLAG_FORCE_ASCII) != 0 || isCapabilityAlpha) return false
         if (!isBopomofoChineseSubMode(subModeName, subModeLabel)) return false
         if (isRestrictedInputType(inputType, isCapabilityPassword)) return false
         return true
     }
 
     /**
-     * 判斷 RIME 子模式是否為中文注音模式（排除英文／西文／羅馬拼音模式）
+     * 判斷該欄位是否必須在引擎層強制停用中文組字（可見密碼或明確要求 ASCII 英文）
+     */
+    fun shouldDisableChineseEngine(
+        inputType: Int,
+        imeOptions: Int,
+        isCapabilityAlpha: Boolean
+    ): Boolean {
+        return VoiceInputGuard.isVisiblePasswordInputType(inputType) ||
+            (imeOptions and IME_FLAG_FORCE_ASCII) != 0 ||
+            isCapabilityAlpha
+    }
+
+    /**
+     * 判斷 RIME 子模式是否為中文注音模式（排除英文／西文／羅馬拼音／abc 模式）
      */
     fun isBopomofoChineseSubMode(subModeName: String, subModeLabel: String): Boolean {
         val name = subModeName.trim()
         val label = subModeLabel.trim()
+        if (name.isEmpty() && label.isEmpty()) return false
         val combinedLower = "$name $label".lowercase()
 
-        // 明確的英文／西文／羅馬拼音模式一律回退至 QWERTY
-        val asciiLabels = setOf("a", "ａ", "en", "eng", "英", "西", "西文", "ascii", "latin")
+        val asciiLabels = setOf("a", "ａ", "abc", "en", "eng", "英", "西", "西文", "ascii", "latin")
         if (label.lowercase() in asciiLabels || name.lowercase() in asciiLabels) {
             return false
         }
@@ -143,7 +176,7 @@ object BopomofoDaqianLayout {
             return false
         }
 
-        // 必須符合注音／台灣注音特徵（實機 RIME 回報：name="注音·臺灣正體", label="注"）
+        // 符合注音／台灣注音特徵（實機 RIME 回報：name="注音·臺灣正體", label="注"）
         return combinedLower.contains("注音") ||
             combinedLower.contains("bopomofo") ||
             label == "注" ||
@@ -170,6 +203,58 @@ object BopomofoDaqianLayout {
                 variation == TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
                 variation == TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
             else -> false
+        }
+    }
+}
+
+/**
+ * 鍵盤佈局切換收斂控制器（純 Kotlin，杜絕非同步排隊中舊切換覆蓋最新狀態，並供單元測試驗證）
+ */
+class KeyboardLayoutSwitchCoordinator(
+    private val primaryTextName: String,
+    private val daqianName: String
+) {
+    sealed class Category {
+        data object PrimaryText : Category()
+        data class Explicit(val layoutName: String) : Category()
+    }
+
+    var requestedCategory: Category = Category.PrimaryText
+        private set
+
+    var generation: Long = 0L
+        private set
+
+    fun isPrimaryText(name: String): Boolean = name == primaryTextName || name == daqianName
+
+    /**
+     * 登記一次切換意圖，回傳本次單調遞增世代號供主執行緒執行前校驗
+     */
+    fun requestSwitch(rawTarget: String): Long {
+        requestedCategory = if (isPrimaryText(rawTarget)) {
+            Category.PrimaryText
+        } else {
+            Category.Explicit(rawTarget)
+        }
+        return ++generation
+    }
+
+    /**
+     * 若目前邏輯目標為主文字鍵盤（即使先前仍在佇列中），登記重新解析並回傳新世代號；否則回傳 null
+     */
+    fun requestPrimaryReevaluateIfApplicable(): Long? {
+        if (requestedCategory !is Category.PrimaryText) return null
+        return ++generation
+    }
+
+    /**
+     * 於主執行緒實際執行切換當下，檢查世代號並依最新狀態解析最終目標佈局；若已過期回傳 null
+     */
+    fun resolveOnExecute(requestGen: Long, resolveLatestPrimary: () -> String): String? {
+        if (requestGen != generation) return null
+        return when (val cat = requestedCategory) {
+            is Category.PrimaryText -> resolveLatestPrimary()
+            is Category.Explicit -> cat.layoutName
         }
     }
 }

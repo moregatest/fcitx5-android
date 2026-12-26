@@ -36,4 +36,13 @@ object VoiceInputGuard {
             else -> false
         }
     }
+
+    /**
+     * 辨識可見密碼欄位（Fcitx 核心預設僅將一般/網頁密碼視為 Password，需額外防注音攔截）
+     */
+    fun isVisiblePasswordInputType(inputType: Int): Boolean {
+        val inputClass = inputType and TYPE_MASK_CLASS
+        val variation = inputType and TYPE_MASK_VARIATION
+        return inputClass == TYPE_CLASS_TEXT && variation == TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    }
 }

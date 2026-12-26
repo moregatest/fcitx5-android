@@ -80,11 +80,12 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private var currentCapFlags: CapabilityFlags = CapabilityFlags.DefaultFlags
     private var currentIme: InputMethodEntry? = null
     private var isRimeAsciiMode: Boolean = false
+    private val switchCoordinator = KeyboardLayoutSwitchCoordinator(
+        primaryTextName = TextKeyboard.Name,
+        daqianName = BopomofoDaqianKeyboard.Name
+    )
 
     private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
-
-    private fun isPrimaryTextLayout(name: String): Boolean =
-        name == TextKeyboard.Name || name == BopomofoDaqianKeyboard.Name
 
     private fun resolvePrimaryTextLayout(): String {
         val ime = currentIme ?: fcitx.runImmediately { inputMethodEntryCached }
@@ -94,7 +95,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             subModeName = ime.subMode.name,
             subModeLabel = ime.subMode.label,
             inputType = info.inputType,
+            imeOptions = info.imeOptions,
             isCapabilityPassword = currentCapFlags.has(CapabilityFlag.Password),
+            isCapabilityAlpha = currentCapFlags.has(CapabilityFlag.Alpha),
             isAsciiModeFromStatus = isRimeAsciiMode
         )
         return if (useDaqian) BopomofoDaqianKeyboard.Name else TextKeyboard.Name
@@ -142,11 +145,17 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     fun switchLayout(to: String, remember: Boolean = true) {
         val rawTarget = to.ifEmpty { lastSymbolType }
-        // 從符號或數字鍵盤返回文字鍵盤時，自動對應到當下應顯示的大千注音或 QWERTY 佈局
-        val target = if (rawTarget == TextKeyboard.Name) resolvePrimaryTextLayout() else rawTarget
+        val requestGen = switchCoordinator.requestSwitch(rawTarget)
+        scheduleLayoutCommit(requestGen, remember)
+    }
+
+    private fun scheduleLayoutCommit(requestGen: Long, remember: Boolean) {
         ContextCompat.getMainExecutor(service).execute {
+            // 執行當下才依最新欄位與輸入法重新解析，丟棄已過期的排隊切換請求
+            val target = switchCoordinator.resolveOnExecute(requestGen, ::resolvePrimaryTextLayout)
+                ?: return@execute
             if (keyboards.containsKey(target)) {
-                if (remember && !isPrimaryTextLayout(target)) {
+                if (remember && !switchCoordinator.isPrimaryText(target)) {
                     lastSymbolType = target
                 }
                 if (target == currentKeyboardName) return@execute
@@ -170,7 +179,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val targetLayout = when (info.inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> NumberKeyboard.Name
             InputType.TYPE_CLASS_PHONE -> NumberKeyboard.Name
-            else -> resolvePrimaryTextLayout()
+            else -> TextKeyboard.Name
         }
         switchLayout(targetLayout, remember = false)
     }
@@ -180,29 +189,24 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         if (ime.uniqueName != "rime") {
             isRimeAsciiMode = false
         }
-        if (isPrimaryTextLayout(currentKeyboardName)) {
-            val target = resolvePrimaryTextLayout()
-            if (target != currentKeyboardName) {
-                switchLayout(target, remember = false)
-                return
-            }
+        val reevalGen = switchCoordinator.requestPrimaryReevaluateIfApplicable()
+        if (reevalGen != null) {
+            scheduleLayoutCommit(reevalGen, remember = false)
         }
         currentKeyboard?.onInputMethodUpdate(ime)
     }
 
     override fun onStatusAreaUpdate(actions: Array<Action>) {
-        // 偵測 RIME 狀態列的 ascii_mode（例如切換至西文／A 模式時自動回退 QWERTY）
-        val rimeAsciiAction = actions.firstOrNull {
-            it.name.contains("ascii_mode", ignoreCase = true)
-        }
-        val asciiActive = rimeAsciiAction?.let { action ->
-            val label = action.shortText.trim().lowercase()
-            label == "西文" || label == "a" || label == "ａ" || label == "en"
-        } ?: false
+        val ime = currentIme ?: fcitx.runImmediately { inputMethodEntryCached }
+        if (ime.uniqueName != "rime") return
+        // RIME 外掛實際註冊之精確動作名為 fcitx-rime-im；缺項時不覆蓋既有判斷
+        val rimeImAction = actions.firstOrNull { it.name == "fcitx-rime-im" } ?: return
+        val label = rimeImAction.shortText.trim().lowercase()
+        val asciiActive = label == "a" || label == "ａ" || label == "西文" || label == "en"
         if (asciiActive != isRimeAsciiMode) {
             isRimeAsciiMode = asciiActive
-            if (isPrimaryTextLayout(currentKeyboardName)) {
-                switchLayout(resolvePrimaryTextLayout(), remember = false)
+            switchCoordinator.requestPrimaryReevaluateIfApplicable()?.let { gen ->
+                scheduleLayoutCommit(gen, remember = false)
             }
         }
     }
