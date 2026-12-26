@@ -182,7 +182,28 @@ class BopomofoDaqianLayoutTest {
             )
         )
 
-        // 4. 密碼欄、Email、URI、純數字、電話與日期時間欄 -> false
+        // 4. 行動瀏覽器網址列（TYPE_TEXT_VARIATION_URI）兼作中文搜尋列：中州韻顯示大千注音、切英文回退 QWERTY
+        val uriInputType = BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_URI
+        assertTrue(
+            "Chrome 等瀏覽器網址列於中州韻注音模式下應啟用大千注音佈局",
+            BopomofoDaqianLayout.shouldUseDaqianLayout(
+                imeUniqueName = "rime",
+                subModeName = "注音·臺灣正體",
+                subModeLabel = "注",
+                inputType = uriInputType
+            )
+        )
+        assertFalse(
+            "瀏覽器網址列切換至英文鍵盤時應回退 QWERTY",
+            BopomofoDaqianLayout.shouldUseDaqianLayout(
+                imeUniqueName = "keyboard-us",
+                subModeName = "",
+                subModeLabel = "",
+                inputType = uriInputType
+            )
+        )
+
+        // 5. 四類密碼欄、Email、純數字、電話與日期時間欄 -> false
         val restrictedTypes = listOf(
             VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_PASSWORD,
             VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_WEB_PASSWORD,
@@ -190,7 +211,6 @@ class BopomofoDaqianLayoutTest {
             VoiceInputGuard.TYPE_CLASS_NUMBER or VoiceInputGuard.TYPE_NUMBER_VARIATION_PASSWORD,
             BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
             BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
-            BopomofoDaqianLayout.TYPE_CLASS_TEXT or BopomofoDaqianLayout.TYPE_TEXT_VARIATION_URI,
             BopomofoDaqianLayout.TYPE_CLASS_NUMBER,
             BopomofoDaqianLayout.TYPE_CLASS_PHONE,
             BopomofoDaqianLayout.TYPE_CLASS_DATETIME

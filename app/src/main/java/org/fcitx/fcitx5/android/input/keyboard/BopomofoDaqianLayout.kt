@@ -193,7 +193,9 @@ object BopomofoDaqianLayout {
     }
 
     /**
-     * 密碼、Email、網址、純數字、電話與日期時間欄位一律不啟用大千注音佈局
+     * 密碼、Email、純數字、電話與日期時間欄位一律不啟用大千注音佈局；
+     * TYPE_TEXT_VARIATION_URI 在行動瀏覽器（如 Chrome Omnibox）同時作為中文搜尋列使用，
+     * 故不列為受限欄位，允許依當前輸入法自由切換 41 鍵大千注音與英文 QWERTY。
      */
     fun isRestrictedInputType(
         inputType: Int,
@@ -208,8 +210,7 @@ object BopomofoDaqianLayout {
             TYPE_CLASS_NUMBER,
             TYPE_CLASS_PHONE,
             TYPE_CLASS_DATETIME -> true
-            TYPE_CLASS_TEXT -> variation == TYPE_TEXT_VARIATION_URI ||
-                variation == TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            TYPE_CLASS_TEXT -> variation == TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
                 variation == TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
             else -> false
         }
