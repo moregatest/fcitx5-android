@@ -12,6 +12,8 @@ import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.transition.Slide
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.Action
+import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -68,13 +70,35 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
         hashMapOf(
             TextKeyboard.Name to TextKeyboard(context, theme),
+            BopomofoDaqianKeyboard.Name to BopomofoDaqianKeyboard(context, theme),
             NumberKeyboard.Name to NumberKeyboard(context, theme)
         )
     }
     private var currentKeyboardName = ""
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
+    private var currentEditorInfo: EditorInfo? = null
+    private var currentCapFlags: CapabilityFlags = CapabilityFlags.DefaultFlags
+    private var currentIme: InputMethodEntry? = null
+    private var isRimeAsciiMode: Boolean = false
 
     private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
+
+    private fun isPrimaryTextLayout(name: String): Boolean =
+        name == TextKeyboard.Name || name == BopomofoDaqianKeyboard.Name
+
+    private fun resolvePrimaryTextLayout(): String {
+        val ime = currentIme ?: fcitx.runImmediately { inputMethodEntryCached }
+        val info = currentEditorInfo
+        val useDaqian = info != null && BopomofoDaqianLayout.shouldUseDaqianLayout(
+            imeUniqueName = ime.uniqueName,
+            subModeName = ime.subMode.name,
+            subModeLabel = ime.subMode.label,
+            inputType = info.inputType,
+            isCapabilityPassword = currentCapFlags.has(CapabilityFlag.Password),
+            isAsciiModeFromStatus = isRimeAsciiMode
+        )
+        return if (useDaqian) BopomofoDaqianKeyboard.Name else TextKeyboard.Name
+    }
 
     private val keyActionListener = KeyActionListener { it, source ->
         if (it is KeyAction.LayoutSwitchAction) {
@@ -117,10 +141,12 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     fun switchLayout(to: String, remember: Boolean = true) {
-        val target = to.ifEmpty { lastSymbolType }
+        val rawTarget = to.ifEmpty { lastSymbolType }
+        // 從符號或數字鍵盤返回文字鍵盤時，自動對應到當下應顯示的大千注音或 QWERTY 佈局
+        val target = if (rawTarget == TextKeyboard.Name) resolvePrimaryTextLayout() else rawTarget
         ContextCompat.getMainExecutor(service).execute {
             if (keyboards.containsKey(target)) {
-                if (remember && target != TextKeyboard.Name) {
+                if (remember && !isPrimaryTextLayout(target)) {
                     lastSymbolType = target
                 }
                 if (target == currentKeyboardName) return@execute
@@ -139,16 +165,46 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        currentEditorInfo = info
+        currentCapFlags = capFlags
         val targetLayout = when (info.inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER -> NumberKeyboard.Name
             InputType.TYPE_CLASS_PHONE -> NumberKeyboard.Name
-            else -> TextKeyboard.Name
+            else -> resolvePrimaryTextLayout()
         }
         switchLayout(targetLayout, remember = false)
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
+        currentIme = ime
+        if (ime.uniqueName != "rime") {
+            isRimeAsciiMode = false
+        }
+        if (isPrimaryTextLayout(currentKeyboardName)) {
+            val target = resolvePrimaryTextLayout()
+            if (target != currentKeyboardName) {
+                switchLayout(target, remember = false)
+                return
+            }
+        }
         currentKeyboard?.onInputMethodUpdate(ime)
+    }
+
+    override fun onStatusAreaUpdate(actions: Array<Action>) {
+        // 偵測 RIME 狀態列的 ascii_mode（例如切換至西文／A 模式時自動回退 QWERTY）
+        val rimeAsciiAction = actions.firstOrNull {
+            it.name.contains("ascii_mode", ignoreCase = true)
+        }
+        val asciiActive = rimeAsciiAction?.let { action ->
+            val label = action.shortText.trim().lowercase()
+            label == "西文" || label == "a" || label == "ａ" || label == "en"
+        } ?: false
+        if (asciiActive != isRimeAsciiMode) {
+            isRimeAsciiMode = asciiActive
+            if (isPrimaryTextLayout(currentKeyboardName)) {
+                switchLayout(resolvePrimaryTextLayout(), remember = false)
+            }
+        }
     }
 
     override fun onPunctuationUpdate(mapping: Map<String, String>) {
