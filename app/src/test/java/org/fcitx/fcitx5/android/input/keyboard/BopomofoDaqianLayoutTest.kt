@@ -31,6 +31,42 @@ class BopomofoDaqianLayoutTest {
     }
 
     @Test
+    fun `第 1 排無數字副標且右上配置刪除鍵，第 1 至 4 排寬度總和均為 1_0`() {
+        val layout = BopomofoDaqianKeyboard.Layout
+        assertEquals(5, layout.size)
+
+        // 第 1 排：11 個純淨 Text 注音／聲調鍵＋最右側 BackspaceKey（共 12 鍵）
+        val row1 = layout[0]
+        assertEquals(12, row1.size)
+        val row1Bopomofo = row1.dropLast(1)
+        row1Bopomofo.forEach { keyDef ->
+            assertTrue(
+                "第 1 排注音鍵不得使用 AltText 數字副標",
+                keyDef.appearance is KeyDef.Appearance.Text && keyDef.appearance !is KeyDef.Appearance.AltText
+            )
+            assertFalse(
+                "第 1 排注音鍵不得綁定滑動數字動作",
+                keyDef.behaviors.any { it is KeyDef.Behavior.Swipe }
+            )
+        }
+        assertTrue("第 1 排最右側應為 BackspaceKey", row1.last() is BackspaceKey)
+        assertEquals(1.0f, row1.sumOf { it.appearance.percentWidth.toDouble() }.toFloat(), 0.0001f)
+
+        // 第 2 至 4 排：各 10 個注音鍵（第 4 排不再含 BackspaceKey），每排總寬精準 1.0f
+        for (rowIdx in 1..3) {
+            val row = layout[rowIdx]
+            assertEquals("第 ${rowIdx + 1} 排應為 10 鍵", 10, row.size)
+            assertFalse("第 ${rowIdx + 1} 排不應包含 BackspaceKey", row.any { it is BackspaceKey })
+            assertEquals(
+                "第 ${rowIdx + 1} 排寬度總和應為 1.0f",
+                1.0f,
+                row.sumOf { it.appearance.percentWidth.toDouble() }.toFloat(),
+                0.0001f
+            )
+        }
+    }
+
+    @Test
     fun `全部 41 個注音與聲調鍵碼應與 RIME bopomofo schema 完全一致`() {
         val expected = mapOf(
             "ㄅ" to "1", "ㄆ" to "q", "ㄇ" to "a", "ㄈ" to "z",

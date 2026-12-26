@@ -12,11 +12,19 @@ import org.fcitx.fcitx5.android.input.voice.VoiceInputGuard
 data class DaqianKeySpec(
     val label: String,
     val asciiCode: String,
-    val isTone: Boolean = false,
-    val altDigit: String? = null
+    val isTone: Boolean = false
 )
 
 object BopomofoDaqianLayout {
+
+    /**
+     * 4 排鍵寬配置：
+     * 第 1 排：11 個注音／聲調鍵（0.082f × 11 = 0.902f）＋右上角刪除鍵（0.098f）＝ 1.000f
+     * 第 2–4 排：各 10 個注音鍵（0.10f × 10 = 1.000f），三排完美垂直對齊
+     */
+    const val ROW1_KEY_WIDTH = 0.082f
+    const val ROW1_BACKSPACE_WIDTH = 0.098f
+    const val ROW2_TO_4_KEY_WIDTH = 0.1f
 
     // 與 android.text.InputType / EditorInfo 定義一致，方便純 JVM 單元測試直接覆蓋所有欄位變體
     const val TYPE_MASK_CLASS = VoiceInputGuard.TYPE_MASK_CLASS
@@ -44,21 +52,22 @@ object BopomofoDaqianLayout {
     /**
      * 標準台灣 41 鍵大千注音（37 注音符號＋4 聲調），4 排鍵數：11 / 10 / 10 / 10
      * 嚴格對齊 rime_config/bopomofo.schema.yaml 的 speller.alphabet 與 xlit 映射
+     * 第 1 排不設數字副標，鍵盤視圖於第 1 排最右側（右上角）配置 Backspace 成為 12 鍵
      */
     val rows: List<List<DaqianKeySpec>> = listOf(
-        // 第 1 排（11 鍵）
+        // 第 1 排（11 個注音／聲調鍵；鍵盤視圖於右側附加 Backspace 成為 12 鍵）
         listOf(
-            DaqianKeySpec("ㄅ", "1", altDigit = "1"),
-            DaqianKeySpec("ㄉ", "2", altDigit = "2"),
-            DaqianKeySpec("ˇ", "3", isTone = true, altDigit = "3"),
-            DaqianKeySpec("ˋ", "4", isTone = true, altDigit = "4"),
-            DaqianKeySpec("ㄓ", "5", altDigit = "5"),
-            DaqianKeySpec("ˊ", "6", isTone = true, altDigit = "6"),
-            DaqianKeySpec("˙", "7", isTone = true, altDigit = "7"),
-            DaqianKeySpec("ㄚ", "8", altDigit = "8"),
-            DaqianKeySpec("ㄞ", "9", altDigit = "9"),
-            DaqianKeySpec("ㄢ", "0", altDigit = "0"),
-            DaqianKeySpec("ㄦ", "-", altDigit = "-")
+            DaqianKeySpec("ㄅ", "1"),
+            DaqianKeySpec("ㄉ", "2"),
+            DaqianKeySpec("ˇ", "3", isTone = true),
+            DaqianKeySpec("ˋ", "4", isTone = true),
+            DaqianKeySpec("ㄓ", "5"),
+            DaqianKeySpec("ˊ", "6", isTone = true),
+            DaqianKeySpec("˙", "7", isTone = true),
+            DaqianKeySpec("ㄚ", "8"),
+            DaqianKeySpec("ㄞ", "9"),
+            DaqianKeySpec("ㄢ", "0"),
+            DaqianKeySpec("ㄦ", "-")
         ),
         // 第 2 排（10 鍵）
         listOf(
@@ -86,7 +95,7 @@ object BopomofoDaqianLayout {
             DaqianKeySpec("ㄠ", "l"),
             DaqianKeySpec("ㄤ", ";")
         ),
-        // 第 4 排（10 鍵；鍵盤視圖於右側附加 Backspace 成為 11 鍵）
+        // 第 4 排（10 鍵，與第 2、3 排垂直對齊）
         listOf(
             DaqianKeySpec("ㄈ", "z"),
             DaqianKeySpec("ㄌ", "x"),

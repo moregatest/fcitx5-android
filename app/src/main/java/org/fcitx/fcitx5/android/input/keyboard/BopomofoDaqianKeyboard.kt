@@ -32,11 +32,6 @@ class BopomofoDaqianKeyboard(
     companion object {
         const val Name = "BopomofoDaqian"
 
-        private const val ROW1_KEY_WIDTH = 1f / 11f
-        private const val ROW2_3_KEY_WIDTH = 0.1f
-        private const val ROW4_KEY_WIDTH = 0.088f
-        private const val ROW4_BACKSPACE_WIDTH = 0.12f
-
         private fun fcitxDaqianAction(asciiCode: String): KeyAction.FcitxKeyAction {
             val scancode = ScancodeMapping.charToScancode(
                 BopomofoDaqianLayout.scancodeLookupChar(asciiCode)
@@ -47,43 +42,21 @@ class BopomofoDaqianKeyboard(
         private fun daqianKey(spec: DaqianKeySpec, percentWidth: Float): KeyDef {
             val variant = if (spec.isTone) Variant.Alternative else Variant.Normal
             val textStyle = if (spec.isTone) Typeface.BOLD else Typeface.NORMAL
-            val altDigit = spec.altDigit
-            return if (altDigit != null) {
-                KeyDef(
-                    appearance = KeyDef.Appearance.AltText(
-                        displayText = spec.label,
-                        altText = altDigit,
-                        textSize = 19f,
-                        textStyle = textStyle,
-                        percentWidth = percentWidth,
-                        variant = variant
-                    ),
-                    behaviors = setOf(
-                        KeyDef.Behavior.Press(fcitxDaqianAction(spec.asciiCode)),
-                        // 依全域滑動符號方向偏好（預設下滑）安全提交數字或減號，不丟棄現有組字
-                        KeyDef.Behavior.Swipe(KeyAction.CommitAction(altDigit))
-                    ),
-                    popup = arrayOf(
-                        KeyDef.Popup.AltPreview(spec.label, altDigit)
-                    )
+            return KeyDef(
+                appearance = KeyDef.Appearance.Text(
+                    displayText = spec.label,
+                    textSize = 19f,
+                    textStyle = textStyle,
+                    percentWidth = percentWidth,
+                    variant = variant
+                ),
+                behaviors = setOf(
+                    KeyDef.Behavior.Press(fcitxDaqianAction(spec.asciiCode))
+                ),
+                popup = arrayOf(
+                    KeyDef.Popup.Preview(spec.label)
                 )
-            } else {
-                KeyDef(
-                    appearance = KeyDef.Appearance.Text(
-                        displayText = spec.label,
-                        textSize = 19f,
-                        textStyle = textStyle,
-                        percentWidth = percentWidth,
-                        variant = variant
-                    ),
-                    behaviors = setOf(
-                        KeyDef.Behavior.Press(fcitxDaqianAction(spec.asciiCode))
-                    ),
-                    popup = arrayOf(
-                        KeyDef.Popup.Preview(spec.label)
-                    )
-                )
-            }
+            )
         }
 
         // 底列中文逗號鍵：送 RIME 原生 '<' 鍵碼，由 RIME punctuator 自動提交整段前文並輸出全形「，」，不干擾第 4 排「ㄝ」鍵
@@ -144,15 +117,15 @@ class BopomofoDaqianKeyboard(
         )
 
         val Layout: List<List<KeyDef>> = listOf(
-            // 第 1 排（11 鍵）
-            BopomofoDaqianLayout.rows[0].map { daqianKey(it, ROW1_KEY_WIDTH) },
+            // 第 1 排（11 個純淨注音／聲調鍵＋右上角 Backspace，共 12 鍵，無數字副標）
+            BopomofoDaqianLayout.rows[0].map { daqianKey(it, BopomofoDaqianLayout.ROW1_KEY_WIDTH) } +
+                listOf(BackspaceKey(percentWidth = BopomofoDaqianLayout.ROW1_BACKSPACE_WIDTH)),
             // 第 2 排（10 鍵）
-            BopomofoDaqianLayout.rows[1].map { daqianKey(it, ROW2_3_KEY_WIDTH) },
+            BopomofoDaqianLayout.rows[1].map { daqianKey(it, BopomofoDaqianLayout.ROW2_TO_4_KEY_WIDTH) },
             // 第 3 排（10 鍵）
-            BopomofoDaqianLayout.rows[2].map { daqianKey(it, ROW2_3_KEY_WIDTH) },
-            // 第 4 排（10 個注音鍵＋右側 Backspace，共 11 鍵）
-            BopomofoDaqianLayout.rows[3].map { daqianKey(it, ROW4_KEY_WIDTH) } +
-                listOf(BackspaceKey(percentWidth = ROW4_BACKSPACE_WIDTH)),
+            BopomofoDaqianLayout.rows[2].map { daqianKey(it, BopomofoDaqianLayout.ROW2_TO_4_KEY_WIDTH) },
+            // 第 4 排（10 鍵，與第 2、3 排垂直對齊）
+            BopomofoDaqianLayout.rows[3].map { daqianKey(it, BopomofoDaqianLayout.ROW2_TO_4_KEY_WIDTH) },
             // 第 5 排（底列功能控制）
             listOf(
                 LayoutSwitchKey("?123", "", percentWidth = 0.15f),
