@@ -5,6 +5,8 @@
 package org.fcitx.fcitx5.android.input.bar.ui
 
 import android.content.Context
+import android.graphics.Color
+import android.text.TextUtils
 import android.transition.Slide
 import android.transition.TransitionManager
 import android.transition.TransitionSet
@@ -25,6 +27,7 @@ import org.fcitx.fcitx5.android.input.bar.ui.idle.InlineSuggestionsUi
 import org.fcitx.fcitx5.android.input.bar.ui.idle.NumberRow
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
+import org.fcitx.fcitx5.android.input.voice.VoiceState
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.after
 import splitties.views.dsl.constraintlayout.before
@@ -39,6 +42,8 @@ import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.matchParent
+import splitties.views.dsl.core.textView
+import splitties.views.horizontalPadding
 import splitties.views.imageResource
 import timber.log.Timber
 
@@ -76,6 +81,20 @@ class IdleUi(
     }
 
     val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, theme)
+
+    val voiceInputButton = ToolButton(ctx, R.drawable.ic_baseline_keyboard_voice_24, theme).apply {
+        contentDescription = "天音語音輸入"
+    }
+
+    private val voiceStatusLabel = textView {
+        visibility = View.GONE
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+        horizontalPadding = dp(8)
+        textSize = 14f
+        setTextColor(VOICE_ACTIVE_COLOR)
+    }
 
     val emptyBar = Space(ctx)
 
@@ -123,9 +142,18 @@ class IdleUi(
             endOfParent()
             centerVertically()
         })
+        add(voiceInputButton, lParams(size, size) {
+            before(hideKeyboardButton)
+            centerVertically()
+        })
         add(animator, lParams(matchConstraints, matchParent) {
             after(menuButton)
-            before(hideKeyboardButton)
+            before(voiceInputButton)
+            centerVertically()
+        })
+        add(voiceStatusLabel, lParams(matchConstraints, matchParent) {
+            after(menuButton)
+            before(voiceInputButton)
             centerVertically()
         })
     }
@@ -180,6 +208,47 @@ class IdleUi(
             hideKeyboardButton.contentDescription = ctx.getString(R.string.hide_keyboard)
         }
         hideKeyboardButton.setOnClickListener(callback)
+    }
+
+    fun setVoiceButtonVisible(visible: Boolean) {
+        voiceInputButton.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun updateVoiceState(state: VoiceState) {
+        when (state) {
+            is VoiceState.Idle,
+            is VoiceState.Error -> {
+                voiceInputButton.setIconTint(theme.altKeyTextColor)
+                voiceStatusLabel.visibility = View.GONE
+                animator.visibility = View.VISIBLE
+            }
+            is VoiceState.Starting -> {
+                voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
+                voiceStatusLabel.text = "● 啟動語音中…"
+                voiceStatusLabel.visibility = View.VISIBLE
+                animator.visibility = View.INVISIBLE
+            }
+            is VoiceState.Listening -> {
+                voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
+                voiceStatusLabel.text = if (state.partialText.isNotEmpty()) {
+                    "● ${state.partialText}"
+                } else {
+                    "● 聆聽中…"
+                }
+                voiceStatusLabel.visibility = View.VISIBLE
+                animator.visibility = View.INVISIBLE
+            }
+            is VoiceState.Processing -> {
+                voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
+                voiceStatusLabel.text = "● 辨識中…"
+                voiceStatusLabel.visibility = View.VISIBLE
+                animator.visibility = View.INVISIBLE
+            }
+        }
+    }
+
+    companion object {
+        private val VOICE_ACTIVE_COLOR = Color.parseColor("#E53935")
     }
 
     private fun clearAnimation() {

@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -30,6 +31,7 @@ import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.widget.inline.InlinePresentationSpec
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
@@ -65,6 +67,9 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
+import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
+import org.fcitx.fcitx5.android.input.voice.VoiceState
+import org.fcitx.fcitx5.android.ui.main.MainActivity
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.alpha
 import org.fcitx.fcitx5.android.utils.forceShowSelf
@@ -97,6 +102,58 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private var lastMetaState: Int = 0
 
     private lateinit var pkgNameCache: PackageNameCache
+
+    private lateinit var voiceInputManager: VoiceInputManager
+    private var hasVoiceComposing: Boolean = false
+
+    val currentVoiceState: VoiceState
+        get() = if (::voiceInputManager.isInitialized) voiceInputManager.state else VoiceState.Idle
+
+    fun toggleVoiceInput() {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.toggle()
+        }
+    }
+
+    fun addVoiceStateListener(listener: (VoiceState) -> Unit) {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.addStateListener(listener)
+        }
+    }
+
+    fun removeVoiceStateListener(listener: (VoiceState) -> Unit) {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.removeStateListener(listener)
+        }
+    }
+
+    private fun updateVoiceComposingText(partial: String) {
+        val ic = currentInputConnection ?: return
+        if (partial.isNotEmpty()) {
+            hasVoiceComposing = true
+            ic.setComposingText(partial, 1)
+        } else if (hasVoiceComposing) {
+            hasVoiceComposing = false
+            ic.setComposingText("", 1)
+        }
+    }
+
+    private fun commitVoiceText(text: String) {
+        if (hasVoiceComposing) {
+            hasVoiceComposing = false
+            currentInputConnection?.setComposingText("", 1)
+        }
+        commitText(text)
+    }
+
+    private fun requestRecordAudioPermission() {
+        Toast.makeText(this, "請先授權麥克風權限以使用天音語音輸入", Toast.LENGTH_SHORT).show()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(MainActivity.EXTRA_REQUEST_RECORD_AUDIO, true)
+        }
+        startActivity(intent)
+    }
 
     private lateinit var decorView: View
     private lateinit var contentView: FrameLayout
@@ -214,6 +271,15 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             }
         }
         pkgNameCache = PackageNameCache(this)
+        voiceInputManager = VoiceInputManager(
+            context = this,
+            onComposingText = ::updateVoiceComposingText,
+            onCommitText = ::commitVoiceText,
+            onPermissionRequired = ::requestRecordAudioPermission,
+            onErrorNotice = { message ->
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+        )
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
@@ -1068,6 +1134,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.onKeyboardHidden()
+        }
+        hasVoiceComposing = false
         decorLocationUpdated = false
         inputDeviceMgr.onFinishInputView()
         currentInputConnection?.apply {
@@ -1103,6 +1173,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.destroy()
+        }
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }

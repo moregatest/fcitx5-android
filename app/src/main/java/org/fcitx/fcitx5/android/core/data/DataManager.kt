@@ -35,6 +35,8 @@ object DataManager {
     )
 
     const val PLUGIN_INTENT = "${BuildConfig.APPLICATION_ID}.plugin.MANIFEST"
+    const val RELEASE_PLUGIN_INTENT = "org.fcitx.fcitx5.android.plugin.MANIFEST"
+    const val OFFICIAL_RIME_PLUGIN_PACKAGE = "org.fcitx.fcitx5.android.plugin.rime"
 
     private val lock = ReentrantLock()
 
@@ -84,21 +86,34 @@ object DataManager {
     fun addOnNextSyncedCallback(block: () -> Unit) =
         callbacks.add(block)
 
+    private fun queryPluginPackages(pm: PackageManager, intentAction: String): List<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                Intent(intentAction),
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
+        } else {
+            pm.queryIntentActivities(Intent(intentAction), PackageManager.MATCH_ALL)
+        }.map {
+            it.activityInfo.packageName
+        }
+    }
+
     fun detectPlugins(): PluginSet {
         val toLoad = mutableSetOf<PluginDescriptor>()
         val preloadFailed = mutableMapOf<String, PluginLoadFailed>()
 
         val pm = appContext.packageManager
 
-        val pluginPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(
-                Intent(PLUGIN_INTENT),
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
-            )
-        } else {
-            pm.queryIntentActivities(Intent(PLUGIN_INTENT), PackageManager.MATCH_ALL)
-        }.map {
-            it.activityInfo.packageName
+        val pluginPackages = queryPluginPackages(pm, PLUGIN_INTENT).toMutableSet()
+        // 除錯版放寬白名單：允許載入官方正式版 RIME 插件，以便與官方主程式並存開發
+        if (BuildConfig.DEBUG && PLUGIN_INTENT != RELEASE_PLUGIN_INTENT) {
+            val officialRime = queryPluginPackages(pm, RELEASE_PLUGIN_INTENT)
+                .filter { it == OFFICIAL_RIME_PLUGIN_PACKAGE }
+            if (officialRime.isNotEmpty()) {
+                Timber.i("Debug mode allowing official RIME plugin: ${officialRime.joinToString()}")
+                pluginPackages.addAll(officialRime)
+            }
         }
 
         Timber.d("Detected plugin packages: ${pluginPackages.joinToString()}")

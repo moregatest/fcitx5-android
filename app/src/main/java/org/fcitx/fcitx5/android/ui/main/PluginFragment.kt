@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.data.DataManager
 import org.fcitx.fcitx5.android.core.data.FileSource
@@ -172,19 +173,28 @@ class PluginFragment : PaddingPreferenceFragment() {
             }
         }
 
-    private fun startPluginAboutActivity(pkg: String): Boolean {
-        val ctx = requireContext()
-        val pm = ctx.packageManager
+    private fun queryPluginActivity(pm: PackageManager, intentAction: String, pkg: String) =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.queryIntentActivities(
-                Intent(DataManager.PLUGIN_INTENT),
+                Intent(intentAction),
                 PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
             )
         } else {
-            pm.queryIntentActivities(Intent(DataManager.PLUGIN_INTENT), PackageManager.MATCH_ALL)
+            pm.queryIntentActivities(Intent(intentAction), PackageManager.MATCH_ALL)
         }.firstOrNull {
             it.activityInfo.packageName == pkg
-        }?.also {
+        }
+
+    private fun startPluginAboutActivity(pkg: String): Boolean {
+        val ctx = requireContext()
+        val pm = ctx.packageManager
+        val target = queryPluginActivity(pm, DataManager.PLUGIN_INTENT, pkg)
+            ?: if (BuildConfig.DEBUG && pkg == DataManager.OFFICIAL_RIME_PLUGIN_PACKAGE) {
+                queryPluginActivity(pm, DataManager.RELEASE_PLUGIN_INTENT, pkg)
+            } else {
+                null
+            }
+        target?.also {
             ctx.startActivity(Intent().apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 component = ComponentName(it.activityInfo.packageName, it.activityInfo.name)

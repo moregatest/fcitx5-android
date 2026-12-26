@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
@@ -93,6 +94,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun processIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_RECORD_AUDIO, false) == true) {
+            checkRecordAudioPermission()
+        }
         val action = intent?.action ?: return
         when (action) {
             Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
@@ -138,10 +142,26 @@ class MainActivity : AppCompatActivity() {
                     needNotifications = false
                 }
                 .setPositiveButton(R.string.grant_permission) { _, _ ->
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_CODE_NOTIFICATIONS)
                 }
                 .show()
         }
+    }
+
+    private fun checkRecordAudioPermission() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "已授權麥克風權限，可回到鍵盤使用語音輸入", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setIconAttribute(android.R.attr.alertDialogIcon)
+            .setTitle("需要麥克風權限")
+            .setMessage("天音內嵌語音輸入需要麥克風權限，才能在不離開鍵盤的情況下直接辨識語音並輸入文字。")
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.grant_permission) { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_CODE_RECORD_AUDIO)
+            }
+            .show()
     }
 
     override fun onRequestPermissionsResult(
@@ -150,9 +170,21 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 0) return
-        // do not ask again if user denied the request
-        needNotifications = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+        val granted = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+        when (requestCode) {
+            REQUEST_CODE_NOTIFICATIONS -> {
+                // do not ask again if user denied the request
+                needNotifications = granted
+            }
+            REQUEST_CODE_RECORD_AUDIO -> {
+                val msg = if (granted) {
+                    "已授權麥克風權限，可回到鍵盤使用語音輸入"
+                } else {
+                    "未授權麥克風權限，無法使用內嵌語音輸入"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     override fun onStop() {
@@ -164,6 +196,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SETTINGS_ROUTE = "${BuildConfig.APPLICATION_ID}.EXTRA_SETTINGS_ROUTE"
+        const val EXTRA_REQUEST_RECORD_AUDIO = "${BuildConfig.APPLICATION_ID}.EXTRA_REQUEST_RECORD_AUDIO"
+        private const val REQUEST_CODE_NOTIFICATIONS = 0
+        private const val REQUEST_CODE_RECORD_AUDIO = 1
     }
 
 }

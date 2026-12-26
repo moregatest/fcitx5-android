@@ -64,6 +64,7 @@ import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
+import org.fcitx.fcitx5.android.input.voice.VoiceState
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -256,9 +257,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private var voiceInputSubtype: Pair<String, InputMethodSubtype>? = null
 
+    // 內嵌語音輸入：一律留在天音鍵盤內直接辨識與上屏，絕不切換外部系統輸入法
     private val switchToVoiceInputCallback = View.OnClickListener {
-        val (id, subtype) = voiceInputSubtype ?: return@OnClickListener
-        InputMethodUtil.switchInputMethod(service, id, subtype)
+        service.toggleVoiceInput()
+    }
+
+    private val voiceStateListener: (VoiceState) -> Unit = { state ->
+        idleUi.updateVoiceState(state)
     }
 
     private val idleUi: IdleUi by lazy {
@@ -290,6 +295,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 swipeThresholdX = swipeThresholdY
                 onGestureListener = swipeHideKeyboardCallback
             }
+            voiceInputButton.setOnClickListener(switchToVoiceInputCallback)
             buttonsUi.apply {
                 undoButton.setOnClickListener {
                     service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true)
@@ -429,6 +435,16 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        service.addVoiceStateListener(voiceStateListener)
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                service.addVoiceStateListener(voiceStateListener)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                service.removeVoiceStateListener(voiceStateListener)
+            }
+        })
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
@@ -442,12 +458,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             idleUi.inlineSuggestionsBar.clear()
         }
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
-        val shouldShowVoiceInput =
-            showVoiceInputButton && voiceInputSubtype != null && !capFlags.has(CapabilityFlag.Password)
-        idleUi.setHideKeyboardIsVoiceInput(
-            shouldShowVoiceInput,
-            if (shouldShowVoiceInput) switchToVoiceInputCallback else hideKeyboardCallback
-        )
+        val isPassword = capFlags.has(CapabilityFlag.Password)
+        // 常駐顯示獨立的內嵌語音麥克風按鈕（密碼欄位隱藏），並保留右側收起鍵盤按鈕
+        idleUi.setVoiceButtonVisible(!isPassword)
+        idleUi.setHideKeyboardIsVoiceInput(false, hideKeyboardCallback)
+        idleUi.updateVoiceState(service.currentVoiceState)
         evalIdleUiState()
     }
 
