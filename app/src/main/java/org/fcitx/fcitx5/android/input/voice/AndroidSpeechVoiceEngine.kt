@@ -16,6 +16,7 @@ import android.util.Log
 
 /**
  * 基於 Android 系統 SpeechRecognizer 的內嵌語音辨識引擎實作
+ * 每輪建立專屬 RecognitionListener 並於取消／錯誤後淘汰舊實例，徹底杜絕跨輪回呼汙染。
  */
 class AndroidSpeechVoiceEngine(
     context: Context
@@ -24,58 +25,10 @@ class AndroidSpeechVoiceEngine(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var currentSessionId: Long? = null
 
     @Volatile
     private var listener: VoiceEngineListener? = null
-
-    private val recognitionListener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            Log.i(TAG, "onReadyForSpeech")
-            listener?.onReadyForSpeech()
-        }
-
-        override fun onBeginningOfSpeech() {
-            Log.i(TAG, "onBeginningOfSpeech")
-        }
-
-        override fun onRmsChanged(rmsdB: Float) {
-            listener?.onRmsChanged(rmsdB)
-        }
-
-        override fun onBufferReceived(buffer: ByteArray?) {}
-
-        override fun onEndOfSpeech() {
-            Log.i(TAG, "onEndOfSpeech")
-            listener?.onEndOfSpeech()
-        }
-
-        override fun onError(error: Int) {
-            val message = mapErrorMessage(error)
-            Log.w(TAG, "onError: code=$error ($message)")
-            listener?.onError(error, message)
-        }
-
-        override fun onResults(results: Bundle?) {
-            val text = results
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                .orEmpty()
-            Log.i(TAG, "onResults: length=${text.length}")
-            listener?.onFinalResult(text)
-        }
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            val text = partialResults
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                .orEmpty()
-            if (text.isNotEmpty()) {
-                listener?.onPartialResult(text)
-            }
-        }
-
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-    }
 
     override fun isAvailable(): Boolean {
         return SpeechRecognizer.isRecognitionAvailable(appContext)
@@ -85,10 +38,15 @@ class AndroidSpeechVoiceEngine(
         this.listener = listener
     }
 
-    override fun startListening(locale: String) {
+    override fun startListening(sessionId: Long, locale: String) {
         runOnMain {
+            // 每輪重新建立辨識器與專屬監聽器，避免系統服務把舊排隊事件送進新輪次
+            releaseRecognizerLocked()
+            currentSessionId = sessionId
             try {
-                val sr = ensureRecognizer()
+                val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
+                sr.setRecognitionListener(createSessionListener(sessionId))
+                recognizer = sr
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -99,55 +57,122 @@ class AndroidSpeechVoiceEngine(
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 }
-                Log.i(TAG, "startListening: locale=$locale")
+                Log.i(TAG, "startListening: session=$sessionId locale=$locale")
                 sr.startListening(intent)
             } catch (e: Exception) {
-                Log.w(TAG, "startListening failed: ${e.javaClass.simpleName}: ${e.message}")
-                listener?.onError(SpeechRecognizer.ERROR_CLIENT, "無法啟動語音辨識服務")
+                Log.w(TAG, "startListening failed: session=$sessionId ${e.javaClass.simpleName}: ${e.message}")
+                releaseRecognizerLocked()
+                if (currentSessionId == sessionId) {
+                    currentSessionId = null
+                    listener?.onError(sessionId, SpeechRecognizer.ERROR_CLIENT, "無法啟動語音辨識服務")
+                }
             }
         }
     }
 
-    override fun stopListening() {
+    override fun stopListening(sessionId: Long) {
         runOnMain {
-            Log.i(TAG, "stopListening")
+            if (currentSessionId != sessionId) return@runOnMain
+            Log.i(TAG, "stopListening: session=$sessionId")
             try {
                 recognizer?.stopListening()
             } catch (e: Exception) {
-                Log.w(TAG, "stopListening failed: ${e.javaClass.simpleName}")
+                Log.w(TAG, "stopListening failed: session=$sessionId ${e.javaClass.simpleName}")
+                releaseRecognizerLocked()
+                currentSessionId = null
+                listener?.onError(sessionId, SpeechRecognizer.ERROR_CLIENT, "停止語音辨識失敗，請重試")
             }
         }
     }
 
-    override fun cancel() {
+    override fun cancel(sessionId: Long) {
         runOnMain {
-            Log.i(TAG, "cancel")
-            try {
-                recognizer?.cancel()
-            } catch (e: Exception) {
-                Log.w(TAG, "cancel failed: ${e.javaClass.simpleName}")
+            if (currentSessionId == sessionId) {
+                currentSessionId = null
             }
+            Log.i(TAG, "cancel: session=$sessionId")
+            releaseRecognizerLocked()
         }
     }
 
     override fun destroy() {
         runOnMain {
             Log.i(TAG, "destroy")
-            try {
-                recognizer?.setRecognitionListener(null)
-                recognizer?.destroy()
-            } catch (e: Exception) {
-                Log.w(TAG, "destroy failed: ${e.javaClass.simpleName}")
-            } finally {
-                recognizer = null
-            }
+            currentSessionId = null
+            releaseRecognizerLocked()
         }
     }
 
-    private fun ensureRecognizer(): SpeechRecognizer {
-        return recognizer ?: SpeechRecognizer.createSpeechRecognizer(appContext).also {
-            it.setRecognitionListener(recognitionListener)
-            recognizer = it
+    private fun createSessionListener(sessionId: Long): RecognitionListener =
+        object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (currentSessionId != sessionId) return
+                Log.i(TAG, "onReadyForSpeech: session=$sessionId")
+                listener?.onReadyForSpeech(sessionId)
+            }
+
+            override fun onBeginningOfSpeech() {
+                if (currentSessionId != sessionId) return
+                Log.i(TAG, "onBeginningOfSpeech: session=$sessionId")
+            }
+
+            override fun onRmsChanged(rmsdB: Float) {
+                if (currentSessionId != sessionId) return
+                listener?.onRmsChanged(sessionId, rmsdB)
+            }
+
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                if (currentSessionId != sessionId) return
+                Log.i(TAG, "onEndOfSpeech: session=$sessionId")
+                listener?.onEndOfSpeech(sessionId)
+            }
+
+            override fun onError(error: Int) {
+                if (currentSessionId != sessionId) return
+                currentSessionId = null
+                val message = mapErrorMessage(error)
+                Log.w(TAG, "onError: session=$sessionId code=$error ($message)")
+                // 錯誤後立即淘汰舊實例，避免下次重用殘留排隊要求
+                releaseRecognizerLocked()
+                listener?.onError(sessionId, error, message)
+            }
+
+            override fun onResults(results: Bundle?) {
+                if (currentSessionId != sessionId) return
+                currentSessionId = null
+                val text = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                Log.i(TAG, "onResults: session=$sessionId length=${text.length}")
+                listener?.onFinalResult(sessionId, text)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (currentSessionId != sessionId) return
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                if (text.isNotEmpty()) {
+                    listener?.onPartialResult(sessionId, text)
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        }
+
+    private fun releaseRecognizerLocked() {
+        val sr = recognizer ?: return
+        recognizer = null
+        try {
+            sr.setRecognitionListener(null)
+            sr.cancel()
+            sr.destroy()
+        } catch (e: Exception) {
+            Log.w(TAG, "releaseRecognizer failed: ${e.javaClass.simpleName}")
         }
     }
 

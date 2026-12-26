@@ -105,16 +105,28 @@ object DataManager {
 
         val pm = appContext.packageManager
 
-        val pluginPackages = queryPluginPackages(pm, PLUGIN_INTENT).toMutableSet()
-        // 除錯版放寬白名單：允許載入官方正式版 RIME 插件，以便與官方主程式並存開發
+        val pluginByName = linkedMapOf<String, String>()
+        for (pkg in queryPluginPackages(pm, PLUGIN_INTENT)) {
+            val name = pkg.removePrefix(PluginDescriptor.pluginPackagePrefix)
+                .removeSuffix(PluginDescriptor.pluginPackageSuffix)
+            pluginByName[name] = pkg
+        }
+        // 除錯版放寬白名單：允許載入官方正式版 RIME 插件；若同時存在除錯版與官方版 RIME，優先保留官方版以避免 PathConflict
         if (BuildConfig.DEBUG && PLUGIN_INTENT != RELEASE_PLUGIN_INTENT) {
             val officialRime = queryPluginPackages(pm, RELEASE_PLUGIN_INTENT)
-                .filter { it == OFFICIAL_RIME_PLUGIN_PACKAGE }
-            if (officialRime.isNotEmpty()) {
-                Timber.i("Debug mode allowing official RIME plugin: ${officialRime.joinToString()}")
-                pluginPackages.addAll(officialRime)
+                .firstOrNull { it == OFFICIAL_RIME_PLUGIN_PACKAGE }
+            if (officialRime != null) {
+                val name = officialRime.removePrefix(PluginDescriptor.pluginPackagePrefix)
+                    .removeSuffix(PluginDescriptor.pluginPackageSuffix)
+                val replaced = pluginByName.put(name, officialRime)
+                if (replaced != null && replaced != officialRime) {
+                    Timber.i("Debug mode prioritizing official RIME plugin ($officialRime) over $replaced")
+                } else {
+                    Timber.i("Debug mode allowing official RIME plugin: $officialRime")
+                }
             }
         }
+        val pluginPackages = pluginByName.values.toList()
 
         Timber.d("Detected plugin packages: ${pluginPackages.joinToString()}")
 

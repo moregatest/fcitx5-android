@@ -31,15 +31,15 @@ sealed class VoiceState {
 }
 
 /**
- * 語音辨識引擎回呼介面（與 Android 框架解耦，方便抽換離線引擎）
+ * 語音辨識引擎回呼介面（一律攜帶 sessionId 供輪次隔離）
  */
 interface VoiceEngineListener {
-    fun onReadyForSpeech()
-    fun onRmsChanged(rmsDb: Float)
-    fun onPartialResult(text: String)
-    fun onFinalResult(text: String)
-    fun onError(code: Int, message: String)
-    fun onEndOfSpeech()
+    fun onReadyForSpeech(sessionId: Long)
+    fun onRmsChanged(sessionId: Long, rmsDb: Float)
+    fun onPartialResult(sessionId: Long, text: String)
+    fun onFinalResult(sessionId: Long, text: String)
+    fun onError(sessionId: Long, code: Int, message: String)
+    fun onEndOfSpeech(sessionId: Long)
 }
 
 /**
@@ -48,8 +48,15 @@ interface VoiceEngineListener {
 interface VoiceEngine {
     fun isAvailable(): Boolean
     fun setListener(listener: VoiceEngineListener?)
-    fun startListening(locale: String = "zh-TW")
-    fun stopListening()
-    fun cancel()
+    fun startListening(sessionId: Long, locale: String = "zh-TW")
+    fun stopListening(sessionId: Long)
+    fun cancel(sessionId: Long)
     fun destroy()
+}
+
+/**
+ * 可取消的逾時排程器抽象介面（供純 Kotlin 狀態機與單元測試注入）
+ */
+fun interface VoiceTimeoutScheduler {
+    fun schedule(delayMs: Long, task: () -> Unit): () -> Unit
 }

@@ -6,7 +6,6 @@ package org.fcitx.fcitx5.android.input.bar.ui
 
 import android.content.Context
 import android.graphics.Color
-import android.text.TextUtils
 import android.transition.Slide
 import android.transition.TransitionManager
 import android.transition.TransitionSet
@@ -42,8 +41,6 @@ import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.textView
-import splitties.views.horizontalPadding
 import splitties.views.imageResource
 import timber.log.Timber
 
@@ -84,16 +81,6 @@ class IdleUi(
 
     val voiceInputButton = ToolButton(ctx, R.drawable.ic_baseline_keyboard_voice_24, theme).apply {
         contentDescription = "天音語音輸入"
-    }
-
-    private val voiceStatusLabel = textView {
-        visibility = View.GONE
-        isSingleLine = true
-        ellipsize = TextUtils.TruncateAt.END
-        gravity = Gravity.CENTER_VERTICAL
-        horizontalPadding = dp(8)
-        textSize = 14f
-        setTextColor(VOICE_ACTIVE_COLOR)
     }
 
     val emptyBar = Space(ctx)
@@ -147,11 +134,6 @@ class IdleUi(
             centerVertically()
         })
         add(animator, lParams(matchConstraints, matchParent) {
-            after(menuButton)
-            before(voiceInputButton)
-            centerVertically()
-        })
-        add(voiceStatusLabel, lParams(matchConstraints, matchParent) {
             after(menuButton)
             before(voiceInputButton)
             centerVertically()
@@ -219,30 +201,11 @@ class IdleUi(
             is VoiceState.Idle,
             is VoiceState.Error -> {
                 voiceInputButton.setIconTint(theme.altKeyTextColor)
-                voiceStatusLabel.visibility = View.GONE
-                animator.visibility = View.VISIBLE
             }
-            is VoiceState.Starting -> {
-                voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
-                voiceStatusLabel.text = "● 啟動語音中…"
-                voiceStatusLabel.visibility = View.VISIBLE
-                animator.visibility = View.INVISIBLE
-            }
-            is VoiceState.Listening -> {
-                voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
-                voiceStatusLabel.text = if (state.partialText.isNotEmpty()) {
-                    "● ${state.partialText}"
-                } else {
-                    "● 聆聽中…"
-                }
-                voiceStatusLabel.visibility = View.VISIBLE
-                animator.visibility = View.INVISIBLE
-            }
+            is VoiceState.Starting,
+            is VoiceState.Listening,
             is VoiceState.Processing -> {
                 voiceInputButton.setIconTint(VOICE_ACTIVE_COLOR)
-                voiceStatusLabel.text = "● 辨識中…"
-                voiceStatusLabel.visibility = View.VISIBLE
-                animator.visibility = View.INVISIBLE
             }
         }
     }

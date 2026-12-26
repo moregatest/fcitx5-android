@@ -14,11 +14,12 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * 串接權限檢查、AndroidSpeechVoiceEngine 與 VoiceInputController 的語音輸入管理器
+ * 串接權限檢查、逾時排程、AndroidSpeechVoiceEngine 與 VoiceInputController 的語音輸入管理器
  */
 class VoiceInputManager(
     context: Context,
-    private val onComposingText: (String) -> Unit,
+    private val canStartInput: () -> Boolean,
+    private val hasActiveComposing: () -> Boolean,
     private val onCommitText: (String) -> Unit,
     private val onPermissionRequired: () -> Unit,
     private val onErrorNotice: (String) -> Unit
@@ -29,6 +30,13 @@ class VoiceInputManager(
 
     private val engine: VoiceEngine = AndroidSpeechVoiceEngine(appContext)
 
+    private val timeoutScheduler = VoiceTimeoutScheduler { delayMs, task ->
+        val runnable = Runnable { task() }
+        mainHandler.postDelayed(runnable, delayMs)
+        val cancelAction: () -> Unit = { mainHandler.removeCallbacks(runnable) }
+        cancelAction
+    }
+
     private val controller: VoiceInputController = VoiceInputController(
         engine = engine,
         hasRecordPermission = {
@@ -37,12 +45,12 @@ class VoiceInputManager(
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
         },
+        canStartInput = canStartInput,
+        hasActiveComposing = hasActiveComposing,
+        timeoutScheduler = timeoutScheduler,
         onStateChanged = { newState ->
             Log.i(TAG, "state -> ${newState::class.simpleName}")
             notifyStateListeners(newState)
-        },
-        onComposingText = { text ->
-            runOnMain { onComposingText(text) }
         },
         onCommitText = { text ->
             runOnMain { onCommitText(text) }
@@ -71,6 +79,14 @@ class VoiceInputManager(
 
     fun toggle() {
         runOnMain { controller.toggle() }
+    }
+
+    fun stopListening() {
+        runOnMain { controller.stopListening() }
+    }
+
+    fun cancelActiveSession() {
+        runOnMain { controller.cancelActiveSession() }
     }
 
     fun onKeyboardHidden() {

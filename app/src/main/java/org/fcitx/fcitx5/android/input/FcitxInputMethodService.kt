@@ -48,6 +48,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxEvent
@@ -67,6 +68,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
+import org.fcitx.fcitx5.android.input.voice.VoiceInputGuard
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
 import org.fcitx.fcitx5.android.input.voice.VoiceState
 import org.fcitx.fcitx5.android.ui.main.MainActivity
@@ -104,14 +106,42 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private lateinit var pkgNameCache: PackageNameCache
 
     private lateinit var voiceInputManager: VoiceInputManager
-    private var hasVoiceComposing: Boolean = false
 
     val currentVoiceState: VoiceState
         get() = if (::voiceInputManager.isInitialized) voiceInputManager.state else VoiceState.Idle
 
+    fun isPasswordInput(editorInfo: EditorInfo?): Boolean {
+        if (editorInfo == null) return true
+        val flags = CapabilityFlags.fromEditorInfo(editorInfo)
+        return VoiceInputGuard.isPasswordInputType(
+            editorInfo.inputType,
+            flags.has(CapabilityFlag.Password)
+        )
+    }
+
+    private fun canUseVoiceInput(): Boolean {
+        return currentInputConnection != null && !isPasswordInput(currentInputEditorInfo)
+    }
+
+    private fun hasActiveComposing(): Boolean {
+        return composing.isNotEmpty() || composingText.isNotEmpty()
+    }
+
     fun toggleVoiceInput() {
         if (::voiceInputManager.isInitialized) {
             voiceInputManager.toggle()
+        }
+    }
+
+    fun stopVoiceInput() {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.stopListening()
+        }
+    }
+
+    fun cancelVoiceInput() {
+        if (::voiceInputManager.isInitialized) {
+            voiceInputManager.cancelActiveSession()
         }
     }
 
@@ -127,22 +157,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
-    private fun updateVoiceComposingText(partial: String) {
-        val ic = currentInputConnection ?: return
-        if (partial.isNotEmpty()) {
-            hasVoiceComposing = true
-            ic.setComposingText(partial, 1)
-        } else if (hasVoiceComposing) {
-            hasVoiceComposing = false
-            ic.setComposingText("", 1)
-        }
-    }
-
     private fun commitVoiceText(text: String) {
-        if (hasVoiceComposing) {
-            hasVoiceComposing = false
-            currentInputConnection?.setComposingText("", 1)
-        }
+        if (!canUseVoiceInput()) return
         commitText(text)
     }
 
@@ -162,6 +178,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private val navbarMgr = NavigationBarManager()
     private val inputDeviceMgr = InputDeviceManager { isVirtualKeyboard ->
+        if (!isVirtualKeyboard) {
+            cancelVoiceInput()
+        }
         postFcitxJob {
             setCandidatePagingMode(if (isVirtualKeyboard) 0 else 1)
         }
@@ -273,7 +292,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         pkgNameCache = PackageNameCache(this)
         voiceInputManager = VoiceInputManager(
             context = this,
-            onComposingText = ::updateVoiceComposingText,
+            canStartInput = ::canUseVoiceInput,
+            hasActiveComposing = ::hasActiveComposing,
             onCommitText = ::commitVoiceText,
             onPermissionRequired = ::requestRecordAudioPermission,
             onErrorNotice = { message ->
@@ -728,6 +748,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        cancelVoiceInput()
         // request to show floating CandidatesView when pressing physical keyboard
         if (inputDeviceMgr.evaluateOnKeyDown(event, this)) {
             postFcitxJob {
@@ -810,6 +831,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        // 切換欄位或重啟輸入時立刻使舊語音輪次失效，防止殘留結果寫入新欄位或密碼欄
+        cancelVoiceInput()
         // update selection as soon as possible
         // sometimes when restarting input, onUpdateSelection happens before onStartInput, and
         // initialSel{Start,End} is outdated. but it's the client app's responsibility to send
@@ -871,6 +894,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         candidatesEnd: Int
     ) {
         // onUpdateSelection can left behind when user types quickly enough, eg. long press backspace
+        if (currentVoiceState !is VoiceState.Idle) {
+            cancelVoiceInput()
+        }
         cursorUpdateIndex += 1
         Timber.d("onUpdateSelection: old=[$oldSelStart,$oldSelEnd] new=[$newSelStart,$newSelEnd] cand=[$candidatesStart,$candidatesEnd]")
         handleCursorUpdate(
@@ -1134,10 +1160,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
-        if (::voiceInputManager.isInitialized) {
-            voiceInputManager.onKeyboardHidden()
-        }
-        hasVoiceComposing = false
+        cancelVoiceInput()
         decorLocationUpdated = false
         inputDeviceMgr.onFinishInputView()
         currentInputConnection?.apply {
@@ -1154,6 +1177,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInput() {
         Timber.d("onFinishInput")
+        cancelVoiceInput()
         postFcitxJob {
             focus(false)
         }

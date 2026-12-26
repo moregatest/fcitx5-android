@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,10 +15,10 @@ class VoiceInputControllerTest {
         var available: Boolean = true
     ) : VoiceEngine {
         var currentListener: VoiceEngineListener? = null
-        var startCount = 0
+        val startedSessions = mutableListOf<Long>()
+        val stoppedSessions = mutableListOf<Long>()
+        val cancelledSessions = mutableListOf<Long>()
         var lastLocale: String? = null
-        var stopCount = 0
-        var cancelCount = 0
         var destroyCount = 0
 
         override fun isAvailable(): Boolean = available
@@ -26,21 +27,44 @@ class VoiceInputControllerTest {
             this.currentListener = listener
         }
 
-        override fun startListening(locale: String) {
-            startCount++
+        override fun startListening(sessionId: Long, locale: String) {
+            startedSessions.add(sessionId)
             lastLocale = locale
         }
 
-        override fun stopListening() {
-            stopCount++
+        override fun stopListening(sessionId: Long) {
+            stoppedSessions.add(sessionId)
         }
 
-        override fun cancel() {
-            cancelCount++
+        override fun cancel(sessionId: Long) {
+            cancelledSessions.add(sessionId)
         }
 
         override fun destroy() {
             destroyCount++
+        }
+    }
+
+    private class FakeTimeoutScheduler : VoiceTimeoutScheduler {
+        private var pendingTask: (() -> Unit)? = null
+        var scheduledCount = 0
+        var cancelledCount = 0
+
+        override fun schedule(delayMs: Long, task: () -> Unit): () -> Unit {
+            scheduledCount++
+            pendingTask = task
+            return {
+                if (pendingTask === task) {
+                    pendingTask = null
+                    cancelledCount++
+                }
+            }
+        }
+
+        fun firePending() {
+            val task = pendingTask ?: return
+            pendingTask = null
+            task()
         }
     }
 
@@ -57,7 +81,7 @@ class VoiceInputControllerTest {
         controller.toggle()
 
         assertEquals(1, permissionRequested)
-        assertEquals(0, engine.startCount)
+        assertTrue(engine.startedSessions.isEmpty())
         assertEquals(VoiceState.Idle, controller.state)
     }
 
@@ -65,35 +89,32 @@ class VoiceInputControllerTest {
     fun `正常語音輸入流程應完整流轉狀態並將最終結果直接上屏`() {
         val engine = FakeVoiceEngine(available = true)
         val states = mutableListOf<VoiceState>()
-        val composingHistory = mutableListOf<String>()
         val committed = mutableListOf<String>()
 
         val controller = VoiceInputController(
             engine = engine,
             hasRecordPermission = { true },
             onStateChanged = { states.add(it) },
-            onComposingText = { composingHistory.add(it) },
             onCommitText = { committed.add(it) }
         )
 
         controller.toggle()
+        val sid = engine.startedSessions.single()
         assertEquals(VoiceState.Starting, controller.state)
-        assertEquals(1, engine.startCount)
         assertEquals("zh-TW", engine.lastLocale)
 
-        engine.currentListener?.onReadyForSpeech()
+        engine.currentListener?.onReadyForSpeech(sid)
         assertEquals(VoiceState.Listening(), controller.state)
 
-        engine.currentListener?.onPartialResult("明天開會")
+        engine.currentListener?.onPartialResult(sid, "明天開會")
         assertEquals(VoiceState.Listening(partialText = "明天開會"), controller.state)
-        assertEquals(listOf("明天開會"), composingHistory)
 
-        engine.currentListener?.onFinalResult("明天開會討論進度")
-        assertEquals(listOf("明天開會", ""), composingHistory)
+        engine.currentListener?.onEndOfSpeech(sid)
+        assertEquals(VoiceState.Processing, controller.state)
+
+        engine.currentListener?.onFinalResult(sid, "明天開會討論進度")
         assertEquals(listOf("明天開會討論進度"), committed)
         assertEquals(VoiceState.Idle, controller.state)
-        assertTrue(states.contains(VoiceState.Starting))
-        assertTrue(states.any { it is VoiceState.Listening })
         assertEquals(VoiceState.Idle, states.last())
     }
 
@@ -106,61 +127,189 @@ class VoiceInputControllerTest {
         )
 
         controller.toggle()
-        engine.currentListener?.onReadyForSpeech()
+        val sid = engine.startedSessions.single()
+        engine.currentListener?.onReadyForSpeech(sid)
         assertEquals(VoiceState.Listening(), controller.state)
 
         controller.toggle()
-        assertEquals(1, engine.stopCount)
+        assertEquals(listOf(sid), engine.stoppedSessions)
         assertEquals(VoiceState.Processing, controller.state)
     }
 
     @Test
-    fun `引擎回報錯誤時應清空預編輯並安全歸位 Idle 且可再次啟動`() {
+    fun `取消第一輪後收到第一輪遲到 onFinalResult 必須丟棄不上屏`() {
         val engine = FakeVoiceEngine(available = true)
-        val composingHistory = mutableListOf<String>()
-        val errors = mutableListOf<String>()
-
+        val committed = mutableListOf<String>()
         val controller = VoiceInputController(
             engine = engine,
             hasRecordPermission = { true },
-            onComposingText = { composingHistory.add(it) },
+            onCommitText = { committed.add(it) }
+        )
+
+        controller.toggle()
+        val sid1 = engine.startedSessions.single()
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onPartialResult(sid1, "第一輪預覽")
+
+        controller.onKeyboardHidden()
+        assertEquals(listOf(sid1), engine.cancelledSessions)
+        assertEquals(VoiceState.Idle, controller.state)
+
+        // 模擬系統服務延遲投遞第一輪結果
+        engine.currentListener?.onFinalResult(sid1, "第一輪遲到結果")
+        assertTrue(committed.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+    }
+
+    @Test
+    fun `取消第一輪並啟動第二輪後收到第一輪遲到結果與錯誤不可干擾第二輪`() {
+        val engine = FakeVoiceEngine(available = true)
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            onCommitText = { committed.add(it) },
             onErrorNotice = { errors.add(it) }
         )
 
         controller.toggle()
-        engine.currentListener?.onReadyForSpeech()
-        engine.currentListener?.onPartialResult("測試中")
-        engine.currentListener?.onError(7, "沒有聽清楚，請再說一次")
+        val sid1 = engine.startedSessions[0]
+        controller.cancelActiveSession()
 
-        assertEquals(listOf("測試中", ""), composingHistory)
-        assertEquals(listOf("沒有聽清楚，請再說一次"), errors)
-        assertEquals(VoiceState.Idle, controller.state)
-
-        // 確認歸位後可再次正常啟動，不會卡死
         controller.toggle()
-        assertEquals(VoiceState.Starting, controller.state)
-        assertEquals(2, engine.startCount)
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onPartialResult(sid2, "第二輪進行中")
+
+        // 投遞第一輪殘留結果與錯誤
+        engine.currentListener?.onFinalResult(sid1, "第一輪殘留")
+        engine.currentListener?.onError(sid1, 7, "第一輪殘留錯誤")
+
+        assertTrue(committed.isEmpty())
+        assertTrue(errors.isEmpty())
+        assertEquals(VoiceState.Listening(partialText = "第二輪進行中"), controller.state)
+
+        // 第二輪最終結果正常上屏
+        engine.currentListener?.onFinalResult(sid2, "第二輪正式結果")
+        assertEquals(listOf("第二輪正式結果"), committed)
+        assertEquals(VoiceState.Idle, controller.state)
     }
 
     @Test
-    fun `鍵盤收起時應強制取消進行中錄音並清空預編輯`() {
+    fun `同一輪重複收到兩次 onFinalResult 只可上屏一次`() {
         val engine = FakeVoiceEngine(available = true)
-        val composingHistory = mutableListOf<String>()
-
+        val committed = mutableListOf<String>()
         val controller = VoiceInputController(
             engine = engine,
             hasRecordPermission = { true },
-            onComposingText = { composingHistory.add(it) }
+            onCommitText = { committed.add(it) }
         )
 
         controller.toggle()
-        engine.currentListener?.onReadyForSpeech()
-        engine.currentListener?.onPartialResult("說到一半")
+        val sid = engine.startedSessions.single()
+        engine.currentListener?.onFinalResult(sid, "天音測試")
+        engine.currentListener?.onFinalResult(sid, "天音測試")
 
-        controller.onKeyboardHidden()
+        assertEquals(listOf("天音測試"), committed)
+        assertEquals(VoiceState.Idle, controller.state)
+    }
 
-        assertEquals(1, engine.cancelCount)
-        assertEquals(listOf("說到一半", ""), composingHistory)
+    @Test
+    fun `空白最終結果不應呼叫 commitText 且安全歸位 Idle`() {
+        val engine = FakeVoiceEngine(available = true)
+        val committed = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            onCommitText = { committed.add(it) }
+        )
+
+        controller.toggle()
+        val sid = engine.startedSessions.single()
+        engine.currentListener?.onReadyForSpeech(sid)
+        engine.currentListener?.onPartialResult(sid, "雜訊")
+        engine.currentListener?.onFinalResult(sid, "   ")
+
+        assertTrue(committed.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+    }
+
+    @Test
+    fun `啟動逾時與處理逾時應取消引擎並安全歸位 Idle`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            onErrorNotice = { errors.add(it) }
+        )
+
+        // 1. 啟動期逾時
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        scheduler.firePending()
+        assertEquals(listOf(sid1), engine.cancelledSessions)
+        assertEquals(VoiceState.Idle, controller.state)
+        assertEquals(1, errors.size)
+
+        // 2. 處理期逾時
+        controller.toggle()
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onEndOfSpeech(sid2)
+        assertEquals(VoiceState.Processing, controller.state)
+        scheduler.firePending()
+        assertEquals(listOf(sid1, sid2), engine.cancelledSessions)
+        assertEquals(VoiceState.Idle, controller.state)
+        assertEquals(2, errors.size)
+    }
+
+    @Test
+    fun `銷毀後收到遲到回呼必須丟棄且不崩潰`() {
+        val engine = FakeVoiceEngine(available = true)
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        controller.toggle()
+        val sid = engine.startedSessions.single()
+        controller.destroy()
+
+        assertEquals(1, engine.destroyCount)
+        assertEquals(null, engine.currentListener)
+        controller.onFinalResult(sid, "銷毀後結果")
+        controller.onError(sid, 5, "銷毀後錯誤")
+        controller.toggle()
+
+        assertTrue(committed.isEmpty())
+        assertTrue(errors.isEmpty())
+        assertEquals(1, engine.startedSessions.size)
+        assertEquals(VoiceState.Idle, controller.state)
+    }
+
+    @Test
+    fun `有未完成注音組字時啟動語音應提示而不啟動引擎`() {
+        val engine = FakeVoiceEngine(available = true)
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            hasActiveComposing = { true },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        controller.toggle()
+
+        assertTrue(engine.startedSessions.isEmpty())
+        assertEquals(1, errors.size)
         assertEquals(VoiceState.Idle, controller.state)
     }
 
@@ -168,7 +317,6 @@ class VoiceInputControllerTest {
     fun `語音辨識引擎不可用時應回報明確錯誤且不崩潰`() {
         val engine = FakeVoiceEngine(available = false)
         val errors = mutableListOf<String>()
-
         val controller = VoiceInputController(
             engine = engine,
             hasRecordPermission = { true },
@@ -177,9 +325,27 @@ class VoiceInputControllerTest {
 
         controller.toggle()
 
-        assertEquals(0, engine.startCount)
+        assertTrue(engine.startedSessions.isEmpty())
         assertEquals(1, errors.size)
         assertTrue(errors.first().contains("語音辨識"))
         assertEquals(VoiceState.Idle, controller.state)
+    }
+
+    @Test
+    fun `密碼欄保護邏輯應完整辨識一般網頁可見與數字密碼`() {
+        val textNormal = VoiceInputGuard.TYPE_CLASS_TEXT
+        val textPassword = VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_PASSWORD
+        val webPassword = VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        val visiblePassword = VoiceInputGuard.TYPE_CLASS_TEXT or VoiceInputGuard.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        val numberPassword = VoiceInputGuard.TYPE_CLASS_NUMBER or VoiceInputGuard.TYPE_NUMBER_VARIATION_PASSWORD
+        val numberNormal = VoiceInputGuard.TYPE_CLASS_NUMBER
+
+        assertFalse(VoiceInputGuard.isPasswordInputType(textNormal))
+        assertFalse(VoiceInputGuard.isPasswordInputType(numberNormal))
+        assertTrue(VoiceInputGuard.isPasswordInputType(textPassword))
+        assertTrue(VoiceInputGuard.isPasswordInputType(webPassword))
+        assertTrue(VoiceInputGuard.isPasswordInputType(visiblePassword))
+        assertTrue(VoiceInputGuard.isPasswordInputType(numberPassword))
+        assertTrue(VoiceInputGuard.isPasswordInputType(textNormal, isCapabilityPassword = true))
     }
 }

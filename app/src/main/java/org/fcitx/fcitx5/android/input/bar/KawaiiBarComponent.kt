@@ -6,7 +6,9 @@ package org.fcitx.fcitx5.android.input.bar
 
 import android.graphics.Color
 import android.os.Build
+import android.text.TextUtils
 import android.util.Size
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -15,6 +17,7 @@ import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
 import androidx.annotation.Keep
@@ -77,6 +80,9 @@ import splitties.views.backgroundColor
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
+import splitties.views.dsl.core.textView
+import splitties.views.dsl.core.wrapContent
+import splitties.views.horizontalPadding
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -264,6 +270,94 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private val voiceStateListener: (VoiceState) -> Unit = { state ->
         idleUi.updateVoiceState(state)
+        updateVoiceOverlay(state)
+    }
+
+    private val voiceStatusText by lazy {
+        context.textView {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            horizontalPadding = context.dp(10)
+            textSize = 14f
+            setTextColor(VOICE_ACTIVE_COLOR)
+        }
+    }
+
+    private val voiceStopButton by lazy {
+        context.textView {
+            text = "停止"
+            contentDescription = "停止語音輸入"
+            gravity = Gravity.CENTER
+            horizontalPadding = context.dp(12)
+            textSize = 14f
+            setTextColor(VOICE_ACTIVE_COLOR)
+            setOnClickListener { service.stopVoiceInput() }
+        }
+    }
+
+    private val voiceCancelButton by lazy {
+        context.textView {
+            text = "取消"
+            contentDescription = "取消語音輸入"
+            gravity = Gravity.CENTER
+            horizontalPadding = context.dp(12)
+            textSize = 14f
+            setTextColor(theme.altKeyTextColor)
+            setOnClickListener { service.cancelVoiceInput() }
+        }
+    }
+
+    // 外層共用錄音覆蓋列：獨立於 Idle／Candidate／Title 之上，避免候選字或符號頁遮住停止與取消鍵
+    private val voiceOverlayBar by lazy {
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            backgroundColor = if (Color.alpha(theme.barColor) > 0) theme.barColor else theme.keyboardColor
+            addView(
+                voiceStatusText,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            )
+            addView(
+                voiceStopButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            addView(
+                voiceCancelButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+    }
+
+    private fun updateVoiceOverlay(state: VoiceState) {
+        when (state) {
+            is VoiceState.Idle,
+            is VoiceState.Error -> {
+                voiceOverlayBar.visibility = View.GONE
+            }
+            is VoiceState.Starting -> {
+                voiceStatusText.text = "● 啟動語音中…"
+                voiceStopButton.visibility = View.VISIBLE
+                voiceOverlayBar.visibility = View.VISIBLE
+            }
+            is VoiceState.Listening -> {
+                voiceStatusText.text = if (state.partialText.isNotEmpty()) {
+                    "● ${state.partialText}"
+                } else {
+                    "● 聆聽中…"
+                }
+                voiceStopButton.visibility = View.VISIBLE
+                voiceOverlayBar.visibility = View.VISIBLE
+            }
+            is VoiceState.Processing -> {
+                voiceStatusText.text = "● 辨識中…"
+                voiceStopButton.visibility = View.GONE
+                voiceOverlayBar.visibility = View.VISIBLE
+            }
+        }
     }
 
     private val idleUi: IdleUi by lazy {
@@ -403,24 +497,31 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private fun switchUiByState(state: KawaiiBarStateMachine.State) {
         val index = state.ordinal
-        if (view.displayedChild == index) return
-        val new = view.getChildAt(index)
+        if (barAnimator.displayedChild == index) return
+        val new = barAnimator.getChildAt(index)
         if (new != titleUi.root) {
             titleUi.setReturnButtonOnClickListener { }
             titleUi.setTitle("")
             titleUi.removeExtension()
         }
-        view.displayedChild = index
+        barAnimator.displayedChild = index
     }
 
-    override val view by lazy {
+    private val barAnimator by lazy {
         ViewAnimator(context).apply {
-            backgroundColor =
-                if (ThemeManager.prefs.keyBorder.getValue()) Color.TRANSPARENT
-                else theme.barColor
             add(idleUi.root, lParams(matchParent, matchParent))
             add(candidateUi.root, lParams(matchParent, matchParent))
             add(titleUi.root, lParams(matchParent, matchParent))
+        }
+    }
+
+    override val view by lazy {
+        FrameLayout(context).apply {
+            backgroundColor =
+                if (ThemeManager.prefs.keyBorder.getValue()) Color.TRANSPARENT
+                else theme.barColor
+            add(barAnimator, lParams(matchParent, matchParent))
+            add(voiceOverlayBar, lParams(matchParent, matchParent))
         }
     }
 
@@ -457,12 +558,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()
         }
-        voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
-        val isPassword = capFlags.has(CapabilityFlag.Password)
-        // 常駐顯示獨立的內嵌語音麥克風按鈕（密碼欄位隱藏），並保留右側收起鍵盤按鈕
+        val isPassword = service.isPasswordInput(info)
+        // 常駐顯示獨立的內嵌語音麥克風按鈕（各類密碼欄位皆隱藏），並保留右側收起鍵盤按鈕
         idleUi.setVoiceButtonVisible(!isPassword)
         idleUi.setHideKeyboardIsVoiceInput(false, hideKeyboardCallback)
-        idleUi.updateVoiceState(service.currentVoiceState)
+        val voiceState = service.currentVoiceState
+        idleUi.updateVoiceState(voiceState)
+        updateVoiceOverlay(voiceState)
         evalIdleUiState()
     }
 
@@ -553,6 +655,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     companion object {
         const val HEIGHT = 40
+        private val VOICE_ACTIVE_COLOR = Color.parseColor("#E53935")
     }
 
     fun onKeyboardLayoutSwitched(isNumber: Boolean) {

@@ -74,12 +74,15 @@ class MainActivity : AppCompatActivity() {
                 viewModel.enableToolbarShadow()
             }
         }
-        processIntent(intent)
-        checkNotificationPermission()
+        val requestedRecordAudio = processIntent(intent)
+        if (!requestedRecordAudio) {
+            checkNotificationPermission()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         processIntent(intent)
     }
 
@@ -93,11 +96,14 @@ class MainActivity : AppCompatActivity() {
         return navController.navigateUp() || super.onSupportNavigateUp() || moveTaskToBack(false)
     }
 
-    private fun processIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_REQUEST_RECORD_AUDIO, false) == true) {
+    private fun processIntent(intent: Intent?): Boolean {
+        val requestAudio = intent?.getBooleanExtra(EXTRA_REQUEST_RECORD_AUDIO, false) == true
+        if (requestAudio) {
+            // 消費一次旗標，避免畫面旋轉或重建時重播權限對話框
+            intent?.removeExtra(EXTRA_REQUEST_RECORD_AUDIO)
             checkRecordAudioPermission()
         }
-        val action = intent?.action ?: return
+        val action = intent?.action ?: return requestAudio
         when (action) {
             Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
                 startActivity<SetupActivity>()
@@ -114,11 +120,12 @@ class MainActivity : AppCompatActivity() {
                     .show()
             }
             Intent.ACTION_RUN -> {
-                val route = intent.parcelable<SettingsRoute>(EXTRA_SETTINGS_ROUTE) ?: return
+                val route = intent.parcelable<SettingsRoute>(EXTRA_SETTINGS_ROUTE) ?: return requestAudio
                 navController.popBackStack(SettingsRoute.Index, false)
                 navController.navigateWithAnim(route)
             }
         }
+        return requestAudio
     }
 
     private var needNotifications by AppPrefs.getInstance().internal.needNotifications
