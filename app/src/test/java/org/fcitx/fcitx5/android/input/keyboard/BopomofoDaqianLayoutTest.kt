@@ -72,8 +72,8 @@ class BopomofoDaqianLayoutTest {
         }
         assertTrue("第 1 排最右側應為 BackspaceKey", row1.last() is BackspaceKey)
 
-        // 第 2 至 4 排：前 10 鍵為 21sp 注音鍵，欄 11–12 為台灣常用標點（CommitAction）
-        val expectedRightPuncts = listOf("、" to "？", "：" to "！", "「" to "」")
+        // 第 2 至 4 排：前 10 鍵為 21sp 注音鍵，欄 11–12 為預設半形標點（CommitAction）且附長按全形選單
+        val expectedRightPuncts = listOf("/" to "?", ":" to "!", "(" to ")")
         for (rowIdx in 1..3) {
             val row = layout[rowIdx]
             assertFalse("第 ${rowIdx + 1} 排不應包含 BackspaceKey", row.any { it is BackspaceKey })
@@ -86,6 +86,8 @@ class BopomofoDaqianLayoutTest {
             assertEquals(p2, (row[11].appearance as KeyDef.Appearance.Text).displayText)
             assertTrue(row[10].behaviors.any { it is KeyDef.Behavior.Press && it.action == KeyAction.CommitAction(p1) })
             assertTrue(row[11].behaviors.any { it is KeyDef.Behavior.Press && it.action == KeyAction.CommitAction(p2) })
+            assertTrue(row[10].popup?.any { it is KeyDef.Popup.Keyboard.Explicit } == true)
+            assertTrue(row[11].popup?.any { it is KeyDef.Popup.Keyboard.Explicit } == true)
         }
 
         // D3：底列「，」改為純淨 Text（非 ImageText，消除笑臉重疊），同時保留長按 Menu

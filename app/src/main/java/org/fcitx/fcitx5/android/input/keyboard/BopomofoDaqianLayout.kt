@@ -37,12 +37,24 @@ object BopomofoDaqianLayout {
     const val BOTTOM_PUNCT_TEXT_SIZE_SP = 21f
 
     /**
-     * 第 2–4 排右側（欄 11、欄 12）補入之台灣高頻全形標點（直向與排 1 ㄦ、⌫ 嚴格對齊）
+     * 第 2–4 排右側（欄 11、欄 12）預設半形常用標點（直向與排 1 ㄦ、⌫ 嚴格對齊，並視覺居中）
      */
     val rightSidePunctRows: List<Pair<String, String>> = listOf(
-        "、" to "？",
-        "：" to "！",
-        "「" to "」"
+        "/" to "?",
+        ":" to "!",
+        "(" to ")"
+    )
+
+    /**
+     * 右側半形標點之長按對應全形／延伸符號選單
+     */
+    val rightSidePunctPopups: Map<String, Array<String>> = mapOf(
+        "/" to arrayOf("、", "／", "\\", ","),
+        "?" to arrayOf("？"),
+        ":" to arrayOf("：", ";", "；"),
+        "!" to arrayOf("！"),
+        "(" to arrayOf("「", "（", "[", "{"),
+        ")" to arrayOf("」", "）", "]", "}")
     )
 
     // 與 android.text.InputType / EditorInfo 定義一致，方便純 JVM 單元測試直接覆蓋所有欄位變體

@@ -64,21 +64,25 @@ class BopomofoDaqianKeyboard(
             )
         }
 
-        // 第 2–4 排右側補入之台灣常用全形標點鍵（走安全 CommitAction：有組字先提交前文不丟字，並以 Alternative 區隔注音區）
-        private fun sidePunctKey(symbol: String, percentWidth: Float): KeyDef = KeyDef(
-            appearance = KeyDef.Appearance.Text(
-                displayText = symbol,
-                textSize = BopomofoDaqianLayout.RIGHT_PUNCT_TEXT_SIZE_SP,
-                percentWidth = percentWidth,
-                variant = Variant.Alternative
-            ),
-            behaviors = setOf(
-                KeyDef.Behavior.Press(KeyAction.CommitAction(symbol))
-            ),
-            popup = arrayOf(
-                KeyDef.Popup.Preview(symbol)
+        // 第 2–4 排右側預設半形標點鍵（走安全 CommitAction 直接輸出半形且不丟組字；長按提供對應全形與延伸標點）
+        private fun sidePunctKey(symbol: String, percentWidth: Float): KeyDef {
+            val popupList = mutableListOf<KeyDef.Popup>(KeyDef.Popup.Preview(symbol))
+            BopomofoDaqianLayout.rightSidePunctPopups[symbol]?.let { alternatives ->
+                popupList.add(KeyDef.Popup.Keyboard.Explicit(alternatives))
+            }
+            return KeyDef(
+                appearance = KeyDef.Appearance.Text(
+                    displayText = symbol,
+                    textSize = BopomofoDaqianLayout.RIGHT_PUNCT_TEXT_SIZE_SP,
+                    percentWidth = percentWidth,
+                    variant = Variant.Alternative
+                ),
+                behaviors = setOf(
+                    KeyDef.Behavior.Press(KeyAction.CommitAction(symbol))
+                ),
+                popup = popupList.toTypedArray()
             )
-        )
+        }
 
         // 底列中文逗號鍵（D3：改純淨 Text 消除笑臉副標重疊，保留長按 Emoji／常用語／Unicode 選單；送 RIME '<' 不丟前文）
         private fun zhCommaKey(): KeyDef = KeyDef(
@@ -140,19 +144,19 @@ class BopomofoDaqianKeyboard(
             // 第 1 排（12 鍵：11 注音／聲調各 0.082 ＋ 右上角 Backspace 0.098 ＝ 1.000）
             BopomofoDaqianLayout.rows[0].map { daqianKey(it, BopomofoDaqianLayout.GRID_COL_WIDTH) } +
                 listOf(BackspaceKey(percentWidth = BopomofoDaqianLayout.GRID_LAST_COL_WIDTH)),
-            // 第 2 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側常用標點「、」「？」）
+            // 第 2 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側半形標點「/」「?」）
             BopomofoDaqianLayout.rows[1].map { daqianKey(it, BopomofoDaqianLayout.GRID_COL_WIDTH) } +
                 listOf(
                     sidePunctKey(BopomofoDaqianLayout.rightSidePunctRows[0].first, BopomofoDaqianLayout.GRID_COL_WIDTH),
                     sidePunctKey(BopomofoDaqianLayout.rightSidePunctRows[0].second, BopomofoDaqianLayout.GRID_LAST_COL_WIDTH)
                 ),
-            // 第 3 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側常用標點「：」「！」）
+            // 第 3 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側半形標點「:」「!」）
             BopomofoDaqianLayout.rows[2].map { daqianKey(it, BopomofoDaqianLayout.GRID_COL_WIDTH) } +
                 listOf(
                     sidePunctKey(BopomofoDaqianLayout.rightSidePunctRows[1].first, BopomofoDaqianLayout.GRID_COL_WIDTH),
                     sidePunctKey(BopomofoDaqianLayout.rightSidePunctRows[1].second, BopomofoDaqianLayout.GRID_LAST_COL_WIDTH)
                 ),
-            // 第 4 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側常用引號「「」「」」）
+            // 第 4 排（12 鍵：10 注音各 0.082 嚴格對齊排 1 欄 1–10 ＋ 右側半形標點「(」「)」）
             BopomofoDaqianLayout.rows[3].map { daqianKey(it, BopomofoDaqianLayout.GRID_COL_WIDTH) } +
                 listOf(
                     sidePunctKey(BopomofoDaqianLayout.rightSidePunctRows[2].first, BopomofoDaqianLayout.GRID_COL_WIDTH),
