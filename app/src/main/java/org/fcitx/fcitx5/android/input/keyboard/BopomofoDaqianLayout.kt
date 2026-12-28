@@ -18,13 +18,32 @@ data class DaqianKeySpec(
 object BopomofoDaqianLayout {
 
     /**
-     * 4 排鍵寬配置：
-     * 第 1 排：11 個注音／聲調鍵（0.082f × 11 = 0.902f）＋右上角刪除鍵（0.098f）＝ 1.000f
-     * 第 2–4 排：各 10 個注音鍵（0.10f × 10 = 1.000f），三排完美垂直對齊
+     * 方案 C2 — 4×12 嚴格直向對齊鍵寬配置（每排 12 鍵，每一欄垂直對齊一條直線）：
+     * 欄 1–11（0.082f × 11 = 0.902f）＋ 欄 12（0.098f）＝ 1.000f
+     * - 第 1 排：11 個注音／聲調鍵（欄 1–11）＋ 右上角刪除鍵（欄 12）
+     * - 第 2–4 排：10 個注音鍵（欄 1–10，與第 1 排嚴格垂直對齊）＋ 2 個常用繁體中文標點（欄 11–12）
      */
-    const val ROW1_KEY_WIDTH = 0.082f
-    const val ROW1_BACKSPACE_WIDTH = 0.098f
-    const val ROW2_TO_4_KEY_WIDTH = 0.1f
+    const val GRID_COL_WIDTH = 0.082f
+    const val GRID_LAST_COL_WIDTH = 0.098f
+    const val ROW1_KEY_WIDTH = GRID_COL_WIDTH
+    const val ROW1_BACKSPACE_WIDTH = GRID_LAST_COL_WIDTH
+
+    /**
+     * V1 緊湊行距與放大字級規格（sp）
+     */
+    const val BOPOMOFO_TEXT_SIZE_SP = 21f
+    const val TONE_TEXT_SIZE_SP = 22f
+    const val RIGHT_PUNCT_TEXT_SIZE_SP = 19f
+    const val BOTTOM_PUNCT_TEXT_SIZE_SP = 21f
+
+    /**
+     * 第 2–4 排右側（欄 11、欄 12）補入之台灣高頻全形標點（直向與排 1 ㄦ、⌫ 嚴格對齊）
+     */
+    val rightSidePunctRows: List<Pair<String, String>> = listOf(
+        "、" to "？",
+        "：" to "！",
+        "「" to "」"
+    )
 
     // 與 android.text.InputType / EditorInfo 定義一致，方便純 JVM 單元測試直接覆蓋所有欄位變體
     const val TYPE_MASK_CLASS = VoiceInputGuard.TYPE_MASK_CLASS

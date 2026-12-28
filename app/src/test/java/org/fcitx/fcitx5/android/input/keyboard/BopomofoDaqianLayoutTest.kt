@@ -31,32 +31,22 @@ class BopomofoDaqianLayoutTest {
     }
 
     @Test
-    fun `第 1 排無數字副標且右上配置刪除鍵，第 1 至 4 排寬度總和均為 1_0`() {
+    fun `方案 C2 四排 12 欄嚴格直向對齊、字級 V1 與底列純淨逗號應全數吻合`() {
         val layout = BopomofoDaqianKeyboard.Layout
         assertEquals(5, layout.size)
 
-        // 第 1 排：11 個純淨 Text 注音／聲調鍵＋最右側 BackspaceKey（共 12 鍵）
-        val row1 = layout[0]
-        assertEquals(12, row1.size)
-        val row1Bopomofo = row1.dropLast(1)
-        row1Bopomofo.forEach { keyDef ->
-            assertTrue(
-                "第 1 排注音鍵不得使用 AltText 數字副標",
-                keyDef.appearance is KeyDef.Appearance.Text && keyDef.appearance !is KeyDef.Appearance.AltText
-            )
-            assertFalse(
-                "第 1 排注音鍵不得綁定滑動數字動作",
-                keyDef.behaviors.any { it is KeyDef.Behavior.Swipe }
-            )
-        }
-        assertTrue("第 1 排最右側應為 BackspaceKey", row1.last() is BackspaceKey)
-        assertEquals(1.0f, row1.sumOf { it.appearance.percentWidth.toDouble() }.toFloat(), 0.0001f)
+        val expectedWidths = List(11) { BopomofoDaqianLayout.GRID_COL_WIDTH } +
+            listOf(BopomofoDaqianLayout.GRID_LAST_COL_WIDTH)
 
-        // 第 2 至 4 排：各 10 個注音鍵（第 4 排不再含 BackspaceKey），每排總寬精準 1.0f
-        for (rowIdx in 1..3) {
+        // 第 1 至 4 排：全部為 12 鍵，且每一欄寬度與第 1 排完全一致（0 誤差垂直對齊）
+        for (rowIdx in 0..3) {
             val row = layout[rowIdx]
-            assertEquals("第 ${rowIdx + 1} 排應為 10 鍵", 10, row.size)
-            assertFalse("第 ${rowIdx + 1} 排不應包含 BackspaceKey", row.any { it is BackspaceKey })
+            assertEquals("第 ${rowIdx + 1} 排應為 12 鍵", 12, row.size)
+            assertEquals(
+                "第 ${rowIdx + 1} 排每欄寬度應與第 1 排完全一致",
+                expectedWidths,
+                row.map { it.appearance.percentWidth }
+            )
             assertEquals(
                 "第 ${rowIdx + 1} 排寬度總和應為 1.0f",
                 1.0f,
@@ -64,6 +54,51 @@ class BopomofoDaqianLayoutTest {
                 0.0001f
             )
         }
+
+        // 第 1 排：11 個純淨 Text 注音／聲調鍵（無數字副標與滑動）＋ 右上 BackspaceKey
+        val row1 = layout[0]
+        row1.dropLast(1).forEach { keyDef ->
+            val app = keyDef.appearance
+            assertTrue(
+                "第 1 排注音鍵不得使用 AltText 數字副標",
+                app is KeyDef.Appearance.Text && app !is KeyDef.Appearance.AltText
+            )
+            val textApp = app as KeyDef.Appearance.Text
+            assertTrue("V1 字級應為 21sp 或 22sp", textApp.textSize == 21f || textApp.textSize == 22f)
+            assertFalse(
+                "第 1 排注音鍵不得綁定滑動數字動作",
+                keyDef.behaviors.any { it is KeyDef.Behavior.Swipe }
+            )
+        }
+        assertTrue("第 1 排最右側應為 BackspaceKey", row1.last() is BackspaceKey)
+
+        // 第 2 至 4 排：前 10 鍵為 21sp 注音鍵，欄 11–12 為台灣常用標點（CommitAction）
+        val expectedRightPuncts = listOf("、" to "？", "：" to "！", "「" to "」")
+        for (rowIdx in 1..3) {
+            val row = layout[rowIdx]
+            assertFalse("第 ${rowIdx + 1} 排不應包含 BackspaceKey", row.any { it is BackspaceKey })
+            row.take(10).forEach { keyDef ->
+                val textApp = keyDef.appearance as KeyDef.Appearance.Text
+                assertEquals(21f, textApp.textSize, 0.01f)
+            }
+            val (p1, p2) = expectedRightPuncts[rowIdx - 1]
+            assertEquals(p1, (row[10].appearance as KeyDef.Appearance.Text).displayText)
+            assertEquals(p2, (row[11].appearance as KeyDef.Appearance.Text).displayText)
+            assertTrue(row[10].behaviors.any { it is KeyDef.Behavior.Press && it.action == KeyAction.CommitAction(p1) })
+            assertTrue(row[11].behaviors.any { it is KeyDef.Behavior.Press && it.action == KeyAction.CommitAction(p2) })
+        }
+
+        // D3：底列「，」改為純淨 Text（非 ImageText，消除笑臉重疊），同時保留長按 Menu
+        val commaKey = layout[4][1]
+        assertTrue(
+            "底列逗號鍵應改為純淨 Text 鍵帽",
+            commaKey.appearance is KeyDef.Appearance.Text && commaKey.appearance !is KeyDef.Appearance.ImageText
+        )
+        assertEquals("，", (commaKey.appearance as KeyDef.Appearance.Text).displayText)
+        assertTrue(
+            "底列逗號鍵應保留長按 Emoji／常用語／Unicode 選單",
+            commaKey.popup?.any { it is KeyDef.Popup.Menu } == true
+        )
     }
 
     @Test
