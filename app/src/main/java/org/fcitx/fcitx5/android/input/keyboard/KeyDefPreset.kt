@@ -42,6 +42,7 @@ class SymbolKey(
 class AlphabetKey(
     val character: String,
     val punctuation: String,
+    percentWidth: Float = 0.1f,
     variant: Variant = Variant.Normal,
     popup: Array<Popup>? = null
 ) : KeyDef(
@@ -49,6 +50,7 @@ class AlphabetKey(
         displayText = character,
         altText = punctuation,
         textSize = 23f,
+        percentWidth = percentWidth,
         variant = variant
     ),
     setOf(
@@ -93,11 +95,13 @@ class AlphabetDigitKey(
     )
 }
 
-class CapsKey : KeyDef(
+class CapsKey(
+    percentWidth: Float = 0.15f
+) : KeyDef(
     Appearance.Image(
         src = R.drawable.ic_capslock_none,
         viewId = R.id.button_caps,
-        percentWidth = 0.15f,
+        percentWidth = percentWidth,
         variant = Variant.Alternative
     ),
     setOf(

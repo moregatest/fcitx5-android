@@ -911,7 +911,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         candidatesEnd: Int
     ) {
         // onUpdateSelection can left behind when user types quickly enough, eg. long press backspace
-        if (currentVoiceState !is VoiceState.Idle) {
+        // 僅在游標實質移動且非剛啟動語音的保護期才中止語音，避免 App 重送相同選區無故砍斷錄音
+        val selectionMoved = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        if (selectionMoved &&
+            currentVoiceState !is VoiceState.Idle &&
+            currentVoiceState !is VoiceState.Starting
+        ) {
             cancelVoiceInput()
         }
         cursorUpdateIndex += 1

@@ -52,10 +52,14 @@ class AndroidSpeechVoiceEngine(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 }
                 Log.i(TAG, "startListening: session=$sessionId locale=$locale")
                 sr.startListening(intent)
@@ -147,6 +151,8 @@ class AndroidSpeechVoiceEngine(
                     ?.firstOrNull()
                     .orEmpty()
                 Log.i(TAG, "onResults: session=$sessionId length=${text.length}")
+                // 收到最終結果後立即釋放舊實例，避免遠端 Binder 閒置斷線導致下一輪偶發失敗
+                releaseRecognizerLocked()
                 listener?.onFinalResult(sessionId, text)
             }
 
@@ -198,8 +204,11 @@ class AndroidSpeechVoiceEngine(
             SpeechRecognizer.ERROR_SERVER -> "語音辨識伺服器錯誤"
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未偵測到語音輸入"
             SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "語音辨識請求過於頻繁，請稍候再試"
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "語音辨識服務連線中斷，請再試一次"
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "不支援目前的語音辨識語言"
             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "目前的語音辨識語言暫時無法使用"
+            SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT -> "無法檢查語音辨識支援狀態"
+            SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS -> "無法監聽語音模型下載狀態"
             else -> "語音辨識失敗（錯誤碼 $error）"
         }
     }

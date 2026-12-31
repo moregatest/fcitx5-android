@@ -30,44 +30,112 @@ class TextKeyboard(
     companion object {
         const val Name = "Text"
 
+        // 比照中文 41 鍵大千配置：右側 11.0% 形成直向對齊功能欄（右上 ⌫、第 2 排 ?、第 3 排 !）
+        const val ROW1_LETTER_WIDTH = 0.089f
+        const val ROW2_LETTER_WIDTH = 0.099f
+        const val ROW2_CENTER_LETTER_WIDTH = 0.098f
+        const val ROW3_CAPS_WIDTH = 0.134f
+        const val ROW3_LETTER_WIDTH = 0.108f
+        const val RIGHT_COL_WIDTH = 0.110f
+
+        private fun rightSideSymbolKey(
+            symbol: String,
+            alternatives: Array<String>
+        ): KeyDef = KeyDef(
+            appearance = KeyDef.Appearance.Text(
+                displayText = symbol,
+                textSize = 20f,
+                percentWidth = RIGHT_COL_WIDTH,
+                variant = KeyDef.Appearance.Variant.Alternative
+            ),
+            behaviors = setOf(
+                KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(symbol))
+            ),
+            popup = arrayOf(
+                KeyDef.Popup.Preview(symbol),
+                KeyDef.Popup.Keyboard.Explicit(alternatives)
+            )
+        )
+
+        // 比照中文大千底列（D3）：純淨逗號鍵帽消除笑臉重疊，保留長按 Emoji／常用語／Unicode 選單
+        private fun cleanCommaKey(): KeyDef = KeyDef(
+            appearance = KeyDef.Appearance.Text(
+                displayText = ",",
+                textSize = 23f,
+                percentWidth = 0.1f,
+                variant = KeyDef.Appearance.Variant.Alternative
+            ),
+            behaviors = setOf(
+                KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(","))
+            ),
+            popup = arrayOf(
+                KeyDef.Popup.Preview(","),
+                KeyDef.Popup.Menu(
+                    arrayOf(
+                        KeyDef.Popup.Menu.Item(
+                            "Emoji",
+                            R.drawable.ic_baseline_tag_faces_24,
+                            KeyAction.PickerSwitchAction()
+                        ),
+                        KeyDef.Popup.Menu.Item(
+                            "QuickPhrase",
+                            R.drawable.ic_baseline_format_quote_24,
+                            KeyAction.QuickPhraseAction
+                        ),
+                        KeyDef.Popup.Menu.Item(
+                            "Unicode",
+                            R.drawable.ic_logo_unicode,
+                            KeyAction.UnicodeAction
+                        )
+                    )
+                )
+            )
+        )
+
         val Layout: List<List<KeyDef>> = listOf(
+            // 第 1 排（11 鍵：Q–P 各 0.089 ＋ 右上角 Backspace 0.110 ＝ 1.000）
             listOf(
-                AlphabetKey("Q", "1"),
-                AlphabetKey("W", "2"),
-                AlphabetKey("E", "3"),
-                AlphabetKey("R", "4"),
-                AlphabetKey("T", "5"),
-                AlphabetKey("Y", "6"),
-                AlphabetKey("U", "7"),
-                AlphabetKey("I", "8"),
-                AlphabetKey("O", "9"),
-                AlphabetKey("P", "0")
+                AlphabetKey("Q", "1", ROW1_LETTER_WIDTH),
+                AlphabetKey("W", "2", ROW1_LETTER_WIDTH),
+                AlphabetKey("E", "3", ROW1_LETTER_WIDTH),
+                AlphabetKey("R", "4", ROW1_LETTER_WIDTH),
+                AlphabetKey("T", "5", ROW1_LETTER_WIDTH),
+                AlphabetKey("Y", "6", ROW1_LETTER_WIDTH),
+                AlphabetKey("U", "7", ROW1_LETTER_WIDTH),
+                AlphabetKey("I", "8", ROW1_LETTER_WIDTH),
+                AlphabetKey("O", "9", ROW1_LETTER_WIDTH),
+                AlphabetKey("P", "0", ROW1_LETTER_WIDTH),
+                BackspaceKey(percentWidth = RIGHT_COL_WIDTH)
             ),
+            // 第 2 排（10 鍵：A–L 均分 0.890 保持標準 QWERTY 中心對齊 ＋ 右側 ? 0.110 ＝ 1.000）
             listOf(
-                AlphabetKey("A", "@"),
-                AlphabetKey("S", "*"),
-                AlphabetKey("D", "+"),
-                AlphabetKey("F", "-"),
-                AlphabetKey("G", "="),
-                AlphabetKey("H", "/"),
-                AlphabetKey("J", "#"),
-                AlphabetKey("K", "("),
-                AlphabetKey("L", ")")
+                AlphabetKey("A", "@", ROW2_LETTER_WIDTH),
+                AlphabetKey("S", "*", ROW2_LETTER_WIDTH),
+                AlphabetKey("D", "+", ROW2_LETTER_WIDTH),
+                AlphabetKey("F", "-", ROW2_LETTER_WIDTH),
+                AlphabetKey("G", "=", ROW2_CENTER_LETTER_WIDTH),
+                AlphabetKey("H", "/", ROW2_LETTER_WIDTH),
+                AlphabetKey("J", "#", ROW2_LETTER_WIDTH),
+                AlphabetKey("K", "(", ROW2_LETTER_WIDTH),
+                AlphabetKey("L", ")", ROW2_LETTER_WIDTH),
+                rightSideSymbolKey("?", arrayOf("'", "\"", ":", ";", "/", "-", "_"))
             ),
+            // 第 3 排（9 鍵：Caps 0.134 ＋ Z–M 各 0.108 ＋ 右側 ! 0.110 ＝ 1.000）
             listOf(
-                CapsKey(),
-                AlphabetKey("Z", "'"),
-                AlphabetKey("X", ":"),
-                AlphabetKey("C", "\""),
-                AlphabetKey("V", "?"),
-                AlphabetKey("B", "!"),
-                AlphabetKey("N", "~"),
-                AlphabetKey("M", "\\"),
-                BackspaceKey()
+                CapsKey(percentWidth = ROW3_CAPS_WIDTH),
+                AlphabetKey("Z", "'", ROW3_LETTER_WIDTH),
+                AlphabetKey("X", ":", ROW3_LETTER_WIDTH),
+                AlphabetKey("C", "\"", ROW3_LETTER_WIDTH),
+                AlphabetKey("V", "?", ROW3_LETTER_WIDTH),
+                AlphabetKey("B", "!", ROW3_LETTER_WIDTH),
+                AlphabetKey("N", "~", ROW3_LETTER_WIDTH),
+                AlphabetKey("M", "\\", ROW3_LETTER_WIDTH),
+                rightSideSymbolKey("!", arrayOf("(", ")", "@", "#", "&", "*"))
             ),
+            // 第 4 排（底列功能控制，與中文大千底列一致）
             listOf(
                 LayoutSwitchKey("?123", ""),
-                CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
+                cleanCommaKey(),
                 LanguageKey(),
                 SpaceKey(),
                 SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
@@ -235,7 +303,7 @@ class TextKeyboard(
 
     private fun updateAlphabetKeys() {
         textKeys.forEach {
-            if (it.def !is KeyDef.Appearance.AltText) return
+            if (it.def !is KeyDef.Appearance.AltText) return@forEach
             it.mainText.text = it.def.displayText.let { str ->
                 if (str.length != 1 || !str[0].isLetter()) return@forEach
                 if (keepLettersUppercase) str.uppercase() else transformAlphabet(str)
@@ -251,7 +319,7 @@ class TextKeyboard(
             } else {
                 it.def as KeyDef.Appearance.Text
                 it.mainText.text = it.def.displayText.let { str ->
-                    if (str[0].run { isLetter() || isWhitespace() }) return@forEach
+                    if (str.isEmpty() || str[0].run { isLetter() || isWhitespace() }) return@forEach
                     transformPunctuation(str)
                 }
             }

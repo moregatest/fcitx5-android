@@ -292,4 +292,57 @@ class BopomofoDaqianLayoutTest {
         assertNull(coordinator.resolveOnExecute(gen3) { latestResolved })
         assertEquals(BopomofoDaqianKeyboard.Name, coordinator.resolveOnExecute(gen4) { latestResolved })
     }
+
+    @Test
+    fun `英文鍵盤排版應比照中文將刪除鍵置於右上角並維持右側垂直對齊與滿寬`() {
+        val layout = TextKeyboard.Layout
+        assertEquals(4, layout.size)
+
+        // 第 1 至 3 排：總寬皆精準為 1.0f，且最右欄統一為 0.110f 嚴格直向對齊
+        for (rowIdx in 0..2) {
+            val row = layout[rowIdx]
+            assertEquals(
+                "英文第 ${rowIdx + 1} 排總寬應為 1.0f",
+                1.0f,
+                row.sumOf { it.appearance.percentWidth.toDouble() }.toFloat(),
+                0.0001f
+            )
+            assertEquals(
+                "英文第 ${rowIdx + 1} 排最右欄寬度應對齊 0.110f",
+                TextKeyboard.RIGHT_COL_WIDTH,
+                row.last().appearance.percentWidth,
+                0.0001f
+            )
+        }
+
+        // 第 1 排：10 鍵 Q..P ＋ 右上角 BackspaceKey
+        val row1 = layout[0]
+        assertEquals(11, row1.size)
+        assertEquals("QWERTYUIOP", row1.dropLast(1).joinToString("") { (it as AlphabetKey).character })
+        assertTrue("英文第 1 排最右側應為 BackspaceKey", row1.last() is BackspaceKey)
+
+        // 第 2 排：9 鍵 A..L ＋ 右側半形「?」，不含刪除鍵
+        val row2 = layout[1]
+        assertEquals(10, row2.size)
+        assertEquals("ASDFGHJKL", row2.dropLast(1).joinToString("") { (it as AlphabetKey).character })
+        assertFalse(row2.any { it is BackspaceKey })
+        assertEquals("?", (row2.last().appearance as KeyDef.Appearance.Text).displayText)
+
+        // 第 3 排：CapsKey ＋ 7 鍵 Z..M ＋ 右側半形「!」，不含刪除鍵
+        val row3 = layout[2]
+        assertEquals(9, row3.size)
+        assertTrue(row3.first() is CapsKey)
+        assertEquals("ZXCVBNM", row3.subList(1, 8).joinToString("") { (it as AlphabetKey).character })
+        assertFalse(row3.any { it is BackspaceKey })
+        assertEquals("!", (row3.last().appearance as KeyDef.Appearance.Text).displayText)
+
+        // 底列逗號比照中文 D3 改純淨 Text，保留長按選單
+        val commaKey = layout[3][1]
+        assertTrue(
+            commaKey.appearance is KeyDef.Appearance.Text &&
+                commaKey.appearance !is KeyDef.Appearance.ImageText
+        )
+        assertEquals(",", (commaKey.appearance as KeyDef.Appearance.Text).displayText)
+        assertTrue(commaKey.popup?.any { it is KeyDef.Popup.Menu } == true)
+    }
 }

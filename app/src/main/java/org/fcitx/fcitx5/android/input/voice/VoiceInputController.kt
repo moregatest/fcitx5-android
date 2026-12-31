@@ -5,7 +5,7 @@
 package org.fcitx.fcitx5.android.input.voice
 
 /**
- * 內嵌語音輸入核心狀態控制器（純 Kotlin、零 Android 依賴，支援輪次隔離與逾時保護）
+ * 內嵌語音輸入核心狀態控制器（純 Kotlin、零 Android 依賴，支援輪次隔離、暫態自動重試、部分結果救援與逾時保護）
  */
 class VoiceInputController(
     private val engine: VoiceEngine,
@@ -15,6 +15,7 @@ class VoiceInputController(
     private val timeoutScheduler: VoiceTimeoutScheduler? = null,
     private val startTimeoutMs: Long = DEFAULT_START_TIMEOUT_MS,
     private val processingTimeoutMs: Long = DEFAULT_PROCESSING_TIMEOUT_MS,
+    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
     private val onStateChanged: (VoiceState) -> Unit = {},
     private val onCommitText: (String) -> Unit = {},
     private val onPermissionRequired: () -> Unit = {},
@@ -27,8 +28,11 @@ class VoiceInputController(
 
     private var nextSessionId: Long = 0L
     private var activeSessionId: Long? = null
+    private var lastPartialText: String = ""
+    private var retriedCurrentAttempt: Boolean = false
     private var destroyed: Boolean = false
     private var cancelPendingTimeout: (() -> Unit)? = null
+    private var cancelPendingRetry: (() -> Unit)? = null
 
     init {
         engine.setListener(this)
@@ -62,6 +66,13 @@ class VoiceInputController(
             emitErrorAndReset(ERROR_ENGINE_UNAVAILABLE, "此裝置未提供可用的語音辨識服務")
             return
         }
+        clearPendingRetry()
+        lastPartialText = ""
+        retriedCurrentAttempt = false
+        launchEngineSession()
+    }
+
+    private fun launchEngineSession() {
         val sid = ++nextSessionId
         activeSessionId = sid
         updateState(VoiceState.Starting)
@@ -70,12 +81,16 @@ class VoiceInputController(
     }
 
     /**
-     * 主動結束收音並等待最終辨識結果
+     * 主動結束收音並等待最終辨識結果；若仍在重試退避等待期則直接安全取消
      */
     fun stopListening() {
         if (destroyed) return
-        val sid = activeSessionId ?: return
         if (state !is VoiceState.Starting && state !is VoiceState.Listening) return
+        val sid = activeSessionId
+        if (sid == null) {
+            cancelActiveSession()
+            return
+        }
         updateState(VoiceState.Processing)
         scheduleTimeout(sid, processingTimeoutMs, "語音辨識逾時，請再試一次")
         engine.stopListening(sid)
@@ -87,7 +102,10 @@ class VoiceInputController(
     fun cancelActiveSession() {
         val sid = activeSessionId
         activeSessionId = null
+        lastPartialText = ""
+        retriedCurrentAttempt = false
         clearTimeout()
+        clearPendingRetry()
         if (sid != null) {
             engine.cancel(sid)
         }
@@ -121,6 +139,9 @@ class VoiceInputController(
         if (destroyed || sessionId != activeSessionId) return
         if (state !is VoiceState.Starting && state !is VoiceState.Listening) return
         clearTimeout()
+        if (text.isNotBlank()) {
+            lastPartialText = text
+        }
         val currentRms = (state as? VoiceState.Listening)?.rmsDb ?: 0f
         updateState(VoiceState.Listening(partialText = text, rmsDb = currentRms))
     }
@@ -137,7 +158,10 @@ class VoiceInputController(
         if (destroyed || sessionId != activeSessionId) return
         // 先使輪次失效，避免同輪重複結果再次上屏
         activeSessionId = null
+        lastPartialText = ""
+        retriedCurrentAttempt = false
         clearTimeout()
+        clearPendingRetry()
         if (text.isNotBlank() && canStartInput()) {
             onCommitText(text)
         }
@@ -146,8 +170,41 @@ class VoiceInputController(
 
     override fun onError(sessionId: Long, code: Int, message: String) {
         if (destroyed || sessionId != activeSessionId) return
+        val currentState = state
+        val partialBackup = lastPartialText
         activeSessionId = null
         clearTimeout()
+
+        // 1. 啟動階段遇到暫態系統服務錯誤（如服務剛斷線或忙碌）：自動延遲退避重試一次
+        if (currentState is VoiceState.Starting &&
+            !retriedCurrentAttempt &&
+            isTransientStartError(code) &&
+            timeoutScheduler != null
+        ) {
+            retriedCurrentAttempt = true
+            engine.cancel(sessionId)
+            scheduleRetry()
+            return
+        }
+
+        // 2. 已收音並拿到即時部分辨識結果，但收尾時遇暫態錯誤／無匹配：改以部分結果安全救援上屏
+        if ((currentState is VoiceState.Listening || currentState is VoiceState.Processing) &&
+            partialBackup.isNotBlank() &&
+            isRecoverableWithPartialText(code)
+        ) {
+            lastPartialText = ""
+            retriedCurrentAttempt = false
+            clearPendingRetry()
+            if (canStartInput()) {
+                onCommitText(partialBackup)
+            }
+            updateState(VoiceState.Idle)
+            return
+        }
+
+        lastPartialText = ""
+        retriedCurrentAttempt = false
+        clearPendingRetry()
         emitErrorAndReset(code, message)
     }
 
@@ -157,11 +214,34 @@ class VoiceInputController(
     fun destroy() {
         destroyed = true
         activeSessionId = null
+        lastPartialText = ""
+        retriedCurrentAttempt = false
         clearTimeout()
+        clearPendingRetry()
         engine.setListener(null)
         engine.destroy()
         if (state !is VoiceState.Idle) {
             updateState(VoiceState.Idle)
+        }
+    }
+
+    private fun scheduleRetry() {
+        clearPendingRetry()
+        val scheduler = timeoutScheduler ?: return
+        cancelPendingRetry = scheduler.schedule(retryDelayMs) {
+            cancelPendingRetry = null
+            if (destroyed || state !is VoiceState.Starting) return@schedule
+            if (!canStartInput() || !hasRecordPermission()) {
+                retriedCurrentAttempt = false
+                updateState(VoiceState.Idle)
+                return@schedule
+            }
+            if (!engine.isAvailable()) {
+                retriedCurrentAttempt = false
+                emitErrorAndReset(ERROR_ENGINE_UNAVAILABLE, "此裝置未提供可用的語音辨識服務")
+                return@schedule
+            }
+            launchEngineSession()
         }
     }
 
@@ -175,15 +255,34 @@ class VoiceInputController(
 
     private fun handleTimeout(sessionId: Long, message: String) {
         if (destroyed || sessionId != activeSessionId) return
+        val currentState = state
+        val partialBackup = lastPartialText
         activeSessionId = null
+        lastPartialText = ""
+        retriedCurrentAttempt = false
         clearTimeout()
+        clearPendingRetry()
         engine.cancel(sessionId)
+
+        // 若進入處理階段逾時前已取得即時辨識結果，優先上屏避免白講一場
+        if (currentState is VoiceState.Processing && partialBackup.isNotBlank()) {
+            if (canStartInput()) {
+                onCommitText(partialBackup)
+            }
+            updateState(VoiceState.Idle)
+            return
+        }
         emitErrorAndReset(ERROR_TIMEOUT, message)
     }
 
     private fun clearTimeout() {
         cancelPendingTimeout?.invoke()
         cancelPendingTimeout = null
+    }
+
+    private fun clearPendingRetry() {
+        cancelPendingRetry?.invoke()
+        cancelPendingRetry = null
     }
 
     private fun emitErrorAndReset(code: Int, message: String) {
@@ -200,7 +299,38 @@ class VoiceInputController(
     companion object {
         const val ERROR_ENGINE_UNAVAILABLE = -1
         const val ERROR_TIMEOUT = -2
+
+        // 與 android.speech.SpeechRecognizer 錯誤碼常數對齊（純 Kotlin 便於 JVM 單元測試）
+        const val ERROR_NETWORK_TIMEOUT = 1
+        const val ERROR_NETWORK = 2
+        const val ERROR_AUDIO = 3
+        const val ERROR_CLIENT = 5
+        const val ERROR_SPEECH_TIMEOUT = 6
+        const val ERROR_NO_MATCH = 7
+        const val ERROR_RECOGNIZER_BUSY = 8
+        const val ERROR_SERVER_DISCONNECTED = 11
+
         const val DEFAULT_START_TIMEOUT_MS = 8_000L
         const val DEFAULT_PROCESSING_TIMEOUT_MS = 8_000L
+        const val DEFAULT_RETRY_DELAY_MS = 250L
+
+        /**
+         * 啟動期（尚未就緒收音）可透過短暫退避自動重試恢復之系統暫態錯誤
+         */
+        fun isTransientStartError(code: Int): Boolean = code == ERROR_AUDIO ||
+            code == ERROR_CLIENT ||
+            code == ERROR_RECOGNIZER_BUSY ||
+            code == ERROR_SERVER_DISCONNECTED
+
+        /**
+         * 已收到部分辨識文字後，收尾階段可用部分結果救援上屏之錯誤碼
+         */
+        fun isRecoverableWithPartialText(code: Int): Boolean = code == ERROR_NETWORK_TIMEOUT ||
+            code == ERROR_NETWORK ||
+            code == ERROR_CLIENT ||
+            code == ERROR_SPEECH_TIMEOUT ||
+            code == ERROR_NO_MATCH ||
+            code == ERROR_SERVER_DISCONNECTED ||
+            code == ERROR_TIMEOUT
     }
 }

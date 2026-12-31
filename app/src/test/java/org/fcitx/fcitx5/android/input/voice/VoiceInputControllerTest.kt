@@ -348,4 +348,127 @@ class VoiceInputControllerTest {
         assertTrue(VoiceInputGuard.isPasswordInputType(numberPassword))
         assertTrue(VoiceInputGuard.isPasswordInputType(textNormal, isCapabilityPassword = true))
     }
+
+    @Test
+    fun `啟動期遇到暫態系統錯誤應自動退避重試一次且不彈失敗提示`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        controller.toggle()
+        val sid1 = engine.startedSessions.single()
+        assertEquals(VoiceState.Starting, controller.state)
+
+        // 模擬系統服務剛從背景斷線（ERROR_SERVER_DISCONNECTED = 11）
+        engine.currentListener?.onError(sid1, VoiceInputController.ERROR_SERVER_DISCONNECTED, "服務斷線")
+
+        // 應停留在 Starting 等候重試，不回報失敗，並已取消舊輪次
+        assertEquals(VoiceState.Starting, controller.state)
+        assertTrue(errors.isEmpty())
+        assertEquals(listOf(sid1), engine.cancelledSessions)
+        assertEquals(1, engine.startedSessions.size)
+
+        // 250ms 退避到期：自動以新 sessionId 重試並成功上屏
+        scheduler.firePending()
+        assertEquals(2, engine.startedSessions.size)
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onFinalResult(sid2, "重試成功上屏")
+
+        assertEquals(listOf("重試成功上屏"), committed)
+        assertTrue(errors.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+    }
+
+    @Test
+    fun `啟動期重試一次後若仍失敗才回報錯誤，且重試等待期取消不可再啟動引擎`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            onErrorNotice = { errors.add(it) }
+        )
+
+        // 情況 A：重試一次後仍遇到 ERROR_RECOGNIZER_BUSY -> 回報錯誤並歸位 Idle
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onError(sid1, VoiceInputController.ERROR_RECOGNIZER_BUSY, "忙碌")
+        scheduler.firePending()
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onError(sid2, VoiceInputController.ERROR_RECOGNIZER_BUSY, "忙碌")
+
+        assertEquals(1, errors.size)
+        assertEquals(VoiceState.Idle, controller.state)
+
+        // 情況 B：進入退避等待期時使用者主動取消 -> 絕不可在到期後偷偷啟動
+        controller.toggle()
+        val sid3 = engine.startedSessions[2]
+        engine.currentListener?.onError(sid3, VoiceInputController.ERROR_CLIENT, "用戶端錯誤")
+        assertEquals(VoiceState.Starting, controller.state)
+
+        controller.cancelActiveSession()
+        assertEquals(VoiceState.Idle, controller.state)
+        scheduler.firePending()
+        assertEquals(3, engine.startedSessions.size)
+    }
+
+    @Test
+    fun `已有部分辨識文字時收尾遇無匹配或處理逾時應救援上屏且不報失敗`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        // 情境 A：收音中已有部分文字，按停止後系統卻回 ERROR_NO_MATCH -> 救援上屏
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onPartialResult(sid1, "今天天氣不錯")
+        controller.stopListening()
+        engine.currentListener?.onError(sid1, VoiceInputController.ERROR_NO_MATCH, "沒有聽清楚")
+
+        assertEquals(listOf("今天天氣不錯"), committed)
+        assertTrue(errors.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+
+        // 情境 B：收音中已有部分文字，進入 Processing 後處理逾時 -> 救援上屏
+        controller.toggle()
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onPartialResult(sid2, "明天開會見")
+        engine.currentListener?.onEndOfSpeech(sid2)
+        scheduler.firePending()
+
+        assertEquals(listOf("今天天氣不錯", "明天開會見"), committed)
+        assertTrue(errors.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+
+        // 情境 C：使用者主動取消，即使有部分文字也絕不可上屏
+        controller.toggle()
+        val sid3 = engine.startedSessions[2]
+        engine.currentListener?.onReadyForSpeech(sid3)
+        engine.currentListener?.onPartialResult(sid3, "不要送出這句")
+        controller.cancelActiveSession()
+
+        assertEquals(2, committed.size)
+        assertEquals(VoiceState.Idle, controller.state)
+    }
 }
