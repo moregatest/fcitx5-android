@@ -113,7 +113,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private val voiceLiveUpdateDispatcher by lazy {
         VoiceLiveUpdateDispatcher(
             onShowOrUpdate = { spec -> VoiceLiveUpdateService.showOrUpdate(this, spec) },
-            onDismiss = { VoiceLiveUpdateService.dismiss(this) }
+            onDismiss = { VoiceLiveUpdateService.dismiss(this) },
+            clockMs = { android.os.SystemClock.uptimeMillis() }
         )
     }
 

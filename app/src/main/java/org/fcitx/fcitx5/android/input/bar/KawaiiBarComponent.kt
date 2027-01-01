@@ -68,6 +68,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.voice.VoiceState
+import org.fcitx.fcitx5.android.input.voice.VoiceWaveformView
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -273,12 +274,18 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         updateVoiceOverlay(state)
     }
 
+    private val voiceWaveformView by lazy {
+        VoiceWaveformView(context, VOICE_ACTIVE_COLOR).apply {
+            setPadding(context.dp(8), context.dp(6), context.dp(2), context.dp(6))
+        }
+    }
+
     private val voiceStatusText by lazy {
         context.textView {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
-            horizontalPadding = context.dp(10)
+            setPadding(context.dp(6), 0, context.dp(8), 0)
             textSize = 14f
             setTextColor(VOICE_ACTIVE_COLOR)
         }
@@ -318,6 +325,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             isFocusable = true
             backgroundColor = if (Color.alpha(theme.barColor) > 0) theme.barColor else theme.keyboardColor
             addView(
+                voiceWaveformView,
+                LinearLayout.LayoutParams(context.dp(38), ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            addView(
                 voiceStatusText,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             )
@@ -333,27 +344,28 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     private fun updateVoiceOverlay(state: VoiceState) {
+        voiceWaveformView.updateVoiceState(state)
         when (state) {
             is VoiceState.Idle,
             is VoiceState.Error -> {
                 voiceOverlayBar.visibility = View.GONE
             }
             is VoiceState.Starting -> {
-                voiceStatusText.text = "● 啟動語音中…"
+                voiceStatusText.text = "啟動語音中…"
                 voiceStopButton.visibility = View.VISIBLE
                 voiceOverlayBar.visibility = View.VISIBLE
             }
             is VoiceState.Listening -> {
                 voiceStatusText.text = if (state.partialText.isNotEmpty()) {
-                    "● ${state.partialText}"
+                    state.partialText
                 } else {
-                    "● 聆聽中…（點「停止」結束）"
+                    "聆聽中…（點「停止」結束）"
                 }
                 voiceStopButton.visibility = View.VISIBLE
                 voiceOverlayBar.visibility = View.VISIBLE
             }
             is VoiceState.Processing -> {
-                voiceStatusText.text = "● 辨識中…"
+                voiceStatusText.text = "辨識中…"
                 voiceStopButton.visibility = View.GONE
                 voiceOverlayBar.visibility = View.VISIBLE
             }

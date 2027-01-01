@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 靜音待機波：5 根低平穩圓角音柱 [4, 6, 8, 6, 4] -->
+    <path android:fillColor="#ffffff" android:pathData="M4,10a1.2,1.2 0 0,1 1.2,1.2v1.6a1.2,1.2 0 0,1 -2.4,0v-1.6A1.2,1.2 0 0,1 4,10Z" />
+    <path android:fillColor="#ffffff" android:pathData="M8,9a1.2,1.2 0 0,1 1.2,1.2v3.6a1.2,1.2 0 0,1 -2.4,0v-3.6A1.2,1.2 0 0,1 8,9Z" />
+    <path android:fillColor="#ffffff" android:pathData="M12,8a1.2,1.2 0 0,1 1.2,1.2v5.6a1.2,1.2 0 0,1 -2.4,0v-5.6A1.2,1.2 0 0,1 12,8Z" />
+    <path android:fillColor="#ffffff" android:pathData="M16,9a1.2,1.2 0 0,1 1.2,1.2v3.6a1.2,1.2 0 0,1 -2.4,0v-3.6A1.2,1.2 0 0,1 16,9Z" />
+    <path android:fillColor="#ffffff" android:pathData="M20,10a1.2,1.2 0 0,1 1.2,1.2v1.6a1.2,1.2 0 0,1 -2.4,0v-1.6A1.2,1.2 0 0,1 20,10Z" />
+</vector>

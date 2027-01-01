@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 微弱音壓波：[5, 11, 8, 10, 5] -->
+    <path android:fillColor="#ffffff" android:pathData="M4,9.5a1.2,1.2 0 0,1 1.2,1.2v2.6a1.2,1.2 0 0,1 -2.4,0v-2.6A1.2,1.2 0 0,1 4,9.5Z" />
+    <path android:fillColor="#ffffff" android:pathData="M8,6.5a1.2,1.2 0 0,1 1.2,1.2v8.6a1.2,1.2 0 0,1 -2.4,0v-8.6A1.2,1.2 0 0,1 8,6.5Z" />
+    <path android:fillColor="#ffffff" android:pathData="M12,8a1.2,1.2 0 0,1 1.2,1.2v5.6a1.2,1.2 0 0,1 -2.4,0v-5.6A1.2,1.2 0 0,1 12,8Z" />
+    <path android:fillColor="#ffffff" android:pathData="M16,7a1.2,1.2 0 0,1 1.2,1.2v7.6a1.2,1.2 0 0,1 -2.4,0v-7.6A1.2,1.2 0 0,1 16,7Z" />
+    <path android:fillColor="#ffffff" android:pathData="M20,9.5a1.2,1.2 0 0,1 1.2,1.2v2.6a1.2,1.2 0 0,1 -2.4,0v-2.6A1.2,1.2 0 0,1 20,9.5Z" />
+</vector>

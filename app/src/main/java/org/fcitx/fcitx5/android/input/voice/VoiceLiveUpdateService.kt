@@ -55,7 +55,8 @@ class VoiceLiveUpdateService : Service() {
                         ?: VoiceLiveUpdateMapper.SHORT_TEXT_LISTENING,
                     title = intent.getStringExtra(EXTRA_TITLE) ?: "天音語音輸入",
                     contentText = intent.getStringExtra(EXTRA_CONTENT_TEXT).orEmpty(),
-                    showStopAction = intent.getBooleanExtra(EXTRA_SHOW_STOP_ACTION, true)
+                    showStopAction = intent.getBooleanExtra(EXTRA_SHOW_STOP_ACTION, true),
+                    waveFrame = intent.getIntExtra(EXTRA_WAVE_FRAME, 0)
                 )
                 promoteForegroundNotification(spec)
                 return START_NOT_STICKY
@@ -125,6 +126,21 @@ class VoiceLiveUpdateService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_CONTENT_TEXT = "content_text"
         private const val EXTRA_SHOW_STOP_ACTION = "show_stop_action"
+        private const val EXTRA_WAVE_FRAME = "wave_frame"
+
+        private val WAVE_ICON_RES = intArrayOf(
+            R.drawable.ic_voice_wave_0,
+            R.drawable.ic_voice_wave_1,
+            R.drawable.ic_voice_wave_2,
+            R.drawable.ic_voice_wave_3,
+            R.drawable.ic_voice_wave_4,
+            R.drawable.ic_voice_wave_5
+        )
+
+        fun waveIconForFrame(waveFrame: Int): Int {
+            val idx = waveFrame.coerceIn(0, WAVE_ICON_RES.lastIndex)
+            return WAVE_ICON_RES[idx]
+        }
 
         @Volatile
         var actionCallback: ActionCallback? = null
@@ -167,8 +183,8 @@ class VoiceLiveUpdateService : Service() {
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 // 嚴格符合 Android 16 Live Updates（Promoted Ongoing）全部結構規範：
-                // 單色向量小圖、必填標題、ongoing=true、requestPromotedOngoing=true、shortCriticalText、無自訂版面／無著色／非群組摘要
-                .setSmallIcon(R.drawable.ic_baseline_keyboard_voice_24)
+                // 單色向量動態音波圖示、必填標題、ongoing=true、requestPromotedOngoing=true、shortCriticalText、無自訂版面／無著色／非群組摘要
+                .setSmallIcon(waveIconForFrame(spec.waveFrame))
                 .setContentTitle(spec.title)
                 .setContentText(spec.contentText)
                 .setOngoing(true)
@@ -205,7 +221,7 @@ class VoiceLiveUpdateService : Service() {
                 val canPostPromoted = context.notificationManager.canPostPromotedNotifications()
                 Log.i(
                     TAG,
-                    "LiveUpdate built: short='${notification.shortCriticalText}' promotable=$promotable canPostPromoted=$canPostPromoted"
+                    "LiveUpdate built: short='${notification.shortCriticalText}' wave=${spec.waveFrame} promotable=$promotable canPostPromoted=$canPostPromoted"
                 )
             }
             return notification
@@ -229,6 +245,7 @@ class VoiceLiveUpdateService : Service() {
                 putExtra(EXTRA_TITLE, spec.title)
                 putExtra(EXTRA_CONTENT_TEXT, spec.contentText)
                 putExtra(EXTRA_SHOW_STOP_ACTION, spec.showStopAction)
+                putExtra(EXTRA_WAVE_FRAME, spec.waveFrame)
             }
             try {
                 ContextCompat.startForegroundService(appCtx, intent)

@@ -473,12 +473,15 @@ class VoiceInputControllerTest {
     }
 
     @Test
-    fun `即時更新膠囊派發器應正確映射狀態短字並過濾高頻音量變動`() {
+    fun `即時更新膠囊派發器應正確映射狀態短字並依時間節流更新動態音波幀`() {
         val shown = mutableListOf<VoiceLiveUpdateSpec>()
         var dismissCount = 0
+        var nowMs = 1_000L
         val dispatcher = VoiceLiveUpdateDispatcher(
             onShowOrUpdate = { shown.add(it) },
-            onDismiss = { dismissCount++ }
+            onDismiss = { dismissCount++ },
+            clockMs = { nowMs },
+            waveThrottleMs = 260L
         )
 
         // 1. 初始 Idle 不應觸發多餘撤銷
@@ -486,29 +489,51 @@ class VoiceInputControllerTest {
         assertTrue(shown.isEmpty())
         assertEquals(0, dismissCount)
 
-        // 2. 啟動 -> 聆聽 -> 高頻 rmsDb 變動應被去重，不可狂刷通知
+        // 2. 啟動 -> 聆聽（狀態改變應 0ms 立即派發）
         dispatcher.onVoiceStateChanged(VoiceState.Starting)
-        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 1.0f))
-        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 5.5f))
-        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 9.2f))
+        nowMs += 50L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = -1.0f))
         assertEquals(2, shown.size)
         assertEquals("啟動中", shown[0].shortCriticalText)
         assertEquals("聆聽中", shown[1].shortCriticalText)
+        assertEquals(0, shown[1].waveFrame)
         assertTrue(shown[1].showStopAction)
 
-        // 3. 即時辨識文字變化 -> 應更新通知內文，狀態短字維持極短「聆聽中」
-        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "測試語音膠囊", rmsDb = 3.0f))
+        // 3. 短於 260ms 內的高頻音量變動應被節流不狂刷通知
+        nowMs += 100L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 5.5f))
+        nowMs += 100L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 9.2f))
+        assertEquals(2, shown.size)
+
+        // 4. 超過 260ms 門檻 -> 依高音量躍升至高振幅音波幀（4 或 5）
+        nowMs += 100L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 9.2f))
         assertEquals(3, shown.size)
-        assertEquals("聆聽中", shown[2].shortCriticalText)
-        assertEquals("測試語音膠囊", shown[2].contentText)
+        assertTrue("高音量應映射到高振幅音波幀 4 或 5", shown[2].waveFrame in 4..5)
 
-        // 4. 進入辨識中 -> 切換為「辨識中」且隱藏停止鈕
-        dispatcher.onVoiceStateChanged(VoiceState.Processing)
+        // 5. 再過 260ms 同等高音量 -> 相位交替切換波峰（4 <-> 5）形成流動波浪感
+        nowMs += 300L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 9.2f))
         assertEquals(4, shown.size)
-        assertEquals("辨識中", shown[3].shortCriticalText)
-        assertFalse(shown[3].showStopAction)
+        assertTrue(shown[3].waveFrame in 4..5)
+        assertTrue("持續說話應在雙相位波峰間交替波動", shown[3].waveFrame != shown[2].waveFrame)
 
-        // 5. 歸位 Idle -> 立即撤銷膠囊與前景服務；重複 Idle 不重複撤銷
+        // 6. 即時辨識文字變化 -> 不受音波節流影響，0ms 立刻更新通知內文
+        nowMs += 30L
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "測試語音膠囊", rmsDb = 4.0f))
+        assertEquals(5, shown.size)
+        assertEquals("聆聽中", shown[4].shortCriticalText)
+        assertEquals("測試語音膠囊", shown[4].contentText)
+
+        // 7. 進入辨識中 -> 切換為「辨識中」且隱藏停止鈕
+        nowMs += 30L
+        dispatcher.onVoiceStateChanged(VoiceState.Processing)
+        assertEquals(6, shown.size)
+        assertEquals("辨識中", shown[5].shortCriticalText)
+        assertFalse(shown[5].showStopAction)
+
+        // 8. 歸位 Idle -> 立即撤銷膠囊與前景服務；重複 Idle 不重複撤銷
         dispatcher.onVoiceStateChanged(VoiceState.Idle)
         dispatcher.onVoiceStateChanged(VoiceState.Idle)
         assertEquals(1, dismissCount)
