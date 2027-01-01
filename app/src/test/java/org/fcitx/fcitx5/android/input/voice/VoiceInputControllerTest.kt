@@ -471,4 +471,46 @@ class VoiceInputControllerTest {
         assertEquals(2, committed.size)
         assertEquals(VoiceState.Idle, controller.state)
     }
+
+    @Test
+    fun `即時更新膠囊派發器應正確映射狀態短字並過濾高頻音量變動`() {
+        val shown = mutableListOf<VoiceLiveUpdateSpec>()
+        var dismissCount = 0
+        val dispatcher = VoiceLiveUpdateDispatcher(
+            onShowOrUpdate = { shown.add(it) },
+            onDismiss = { dismissCount++ }
+        )
+
+        // 1. 初始 Idle 不應觸發多餘撤銷
+        dispatcher.onVoiceStateChanged(VoiceState.Idle)
+        assertTrue(shown.isEmpty())
+        assertEquals(0, dismissCount)
+
+        // 2. 啟動 -> 聆聽 -> 高頻 rmsDb 變動應被去重，不可狂刷通知
+        dispatcher.onVoiceStateChanged(VoiceState.Starting)
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 1.0f))
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 5.5f))
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "", rmsDb = 9.2f))
+        assertEquals(2, shown.size)
+        assertEquals("啟動中", shown[0].shortCriticalText)
+        assertEquals("聆聽中", shown[1].shortCriticalText)
+        assertTrue(shown[1].showStopAction)
+
+        // 3. 即時辨識文字變化 -> 應更新通知內文，狀態短字維持極短「聆聽中」
+        dispatcher.onVoiceStateChanged(VoiceState.Listening(partialText = "測試語音膠囊", rmsDb = 3.0f))
+        assertEquals(3, shown.size)
+        assertEquals("聆聽中", shown[2].shortCriticalText)
+        assertEquals("測試語音膠囊", shown[2].contentText)
+
+        // 4. 進入辨識中 -> 切換為「辨識中」且隱藏停止鈕
+        dispatcher.onVoiceStateChanged(VoiceState.Processing)
+        assertEquals(4, shown.size)
+        assertEquals("辨識中", shown[3].shortCriticalText)
+        assertFalse(shown[3].showStopAction)
+
+        // 5. 歸位 Idle -> 立即撤銷膠囊與前景服務；重複 Idle 不重複撤銷
+        dispatcher.onVoiceStateChanged(VoiceState.Idle)
+        dispatcher.onVoiceStateChanged(VoiceState.Idle)
+        assertEquals(1, dismissCount)
+    }
 }

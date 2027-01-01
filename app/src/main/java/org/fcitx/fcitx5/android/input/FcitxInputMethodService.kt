@@ -71,6 +71,8 @@ import org.fcitx.fcitx5.android.input.cursor.CursorTracker
 import org.fcitx.fcitx5.android.input.keyboard.BopomofoDaqianLayout
 import org.fcitx.fcitx5.android.input.voice.VoiceInputGuard
 import org.fcitx.fcitx5.android.input.voice.VoiceInputManager
+import org.fcitx.fcitx5.android.input.voice.VoiceLiveUpdateDispatcher
+import org.fcitx.fcitx5.android.input.voice.VoiceLiveUpdateService
 import org.fcitx.fcitx5.android.input.voice.VoiceState
 import org.fcitx.fcitx5.android.ui.main.MainActivity
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
@@ -107,6 +109,23 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private lateinit var pkgNameCache: PackageNameCache
 
     private lateinit var voiceInputManager: VoiceInputManager
+
+    private val voiceLiveUpdateDispatcher by lazy {
+        VoiceLiveUpdateDispatcher(
+            onShowOrUpdate = { spec -> VoiceLiveUpdateService.showOrUpdate(this, spec) },
+            onDismiss = { VoiceLiveUpdateService.dismiss(this) }
+        )
+    }
+
+    private val voiceLiveUpdateActionCallback = object : VoiceLiveUpdateService.ActionCallback {
+        override fun onStopRequested() {
+            stopVoiceInput()
+        }
+
+        override fun onCancelRequested() {
+            cancelVoiceInput()
+        }
+    }
 
     val currentVoiceState: VoiceState
         get() = if (::voiceInputManager.isInitialized) voiceInputManager.state else VoiceState.Idle
@@ -307,6 +326,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             }
         )
+        VoiceLiveUpdateService.actionCallback = voiceLiveUpdateActionCallback
+        voiceInputManager.addStateListener { state ->
+            voiceLiveUpdateDispatcher.onVoiceStateChanged(state)
+        }
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
@@ -1219,6 +1242,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        if (VoiceLiveUpdateService.actionCallback === voiceLiveUpdateActionCallback) {
+            VoiceLiveUpdateService.actionCallback = null
+        }
+        voiceLiveUpdateDispatcher.reset()
+        VoiceLiveUpdateService.dismiss(this)
         if (::voiceInputManager.isInitialized) {
             voiceInputManager.destroy()
         }
