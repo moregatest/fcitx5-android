@@ -347,7 +347,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 voiceStatusText.text = if (state.partialText.isNotEmpty()) {
                     "● ${state.partialText}"
                 } else {
-                    "● 聆聽中…"
+                    "● 聆聽中…（點「停止」結束）"
                 }
                 voiceStopButton.visibility = View.VISIBLE
                 voiceOverlayBar.visibility = View.VISIBLE

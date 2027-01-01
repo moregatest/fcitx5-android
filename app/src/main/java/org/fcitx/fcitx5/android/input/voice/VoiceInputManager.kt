@@ -48,6 +48,7 @@ class VoiceInputManager(
         canStartInput = canStartInput,
         hasActiveComposing = hasActiveComposing,
         timeoutScheduler = timeoutScheduler,
+        continuousMode = true,
         onStateChanged = { newState ->
             Log.i(TAG, "state -> ${newState::class.simpleName}")
             notifyStateListeners(newState)

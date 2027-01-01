@@ -177,8 +177,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    private var voiceCommitIgnoreSelectionUntilMs: Long = 0L
+
     private fun commitVoiceText(text: String) {
         if (!canUseVoiceInput()) return
+        // 連續聽寫上屏後會由目標 App 非同步補送游標前進的 onUpdateSelection，設 600ms 保護窗避免誤砍續錄
+        voiceCommitIgnoreSelectionUntilMs = android.os.SystemClock.uptimeMillis() + 600L
         commitText(text)
     }
 
@@ -934,9 +938,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         candidatesEnd: Int
     ) {
         // onUpdateSelection can left behind when user types quickly enough, eg. long press backspace
-        // 僅在游標實質移動且非剛啟動語音的保護期才中止語音，避免 App 重送相同選區無故砍斷錄音
+        // 僅在游標實質移動、脫離啟動保護期且非剛由自家語音上屏引起的游標前進時，才中止語音
         val selectionMoved = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        val withinVoiceCommitWindow =
+            android.os.SystemClock.uptimeMillis() <= voiceCommitIgnoreSelectionUntilMs
         if (selectionMoved &&
+            !withinVoiceCommitWindow &&
             currentVoiceState !is VoiceState.Idle &&
             currentVoiceState !is VoiceState.Starting
         ) {

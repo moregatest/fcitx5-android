@@ -513,4 +513,156 @@ class VoiceInputControllerTest {
         dispatcher.onVoiceStateChanged(VoiceState.Idle)
         assertEquals(1, dismissCount)
     }
+
+    @Test
+    fun `連續聽寫模式應於單句上屏後維持聆聽並自動續錄直到主動按停止`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            continuousMode = true,
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        // 第一句：系統自動端點偵測送出結果 -> 上屏後維持 Listening 並排程續錄
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onPartialResult(sid1, "第一句話")
+        engine.currentListener?.onEndOfSpeech(sid1)
+        engine.currentListener?.onFinalResult(sid1, "第一句話")
+
+        assertEquals(listOf("第一句話"), committed)
+        assertEquals(VoiceState.Listening(), controller.state)
+        assertTrue(errors.isEmpty())
+
+        // 150ms 續錄啟動第二句
+        scheduler.firePending()
+        assertEquals(2, engine.startedSessions.size)
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onPartialResult(sid2, "接著講第二句")
+
+        // 使用者主動點擊停止 -> 收完第二句後應歸位 Idle 不再續錄
+        controller.stopListening()
+        assertEquals(VoiceState.Processing, controller.state)
+        assertEquals(listOf(sid2), engine.stoppedSessions)
+
+        engine.currentListener?.onFinalResult(sid2, "接著講第二句")
+        assertEquals(listOf("第一句話", "接著講第二句"), committed)
+        assertEquals(VoiceState.Idle, controller.state)
+        scheduler.firePending()
+        assertEquals(2, engine.startedSessions.size)
+    }
+
+    @Test
+    fun `連續聽寫換氣停頓遇無匹配應靜默續接，連續多次無聲後優雅收起省電`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            continuousMode = true,
+            maxSilentContinues = 2,
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        // 先講完一句成功上屏
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onFinalResult(sid1, "前半段")
+        scheduler.firePending()
+
+        // 換氣停頓第 1 次無匹配 -> 靜默續接，不彈錯誤
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        engine.currentListener?.onError(sid2, VoiceInputController.ERROR_NO_MATCH, "沒有聽清楚")
+        assertEquals(VoiceState.Listening(), controller.state)
+        assertTrue(errors.isEmpty())
+        scheduler.firePending()
+
+        // 換氣停頓第 2 次無聲 -> 仍靜默續接
+        val sid3 = engine.startedSessions[2]
+        engine.currentListener?.onReadyForSpeech(sid3)
+        engine.currentListener?.onError(sid3, VoiceInputController.ERROR_SPEECH_TIMEOUT, "未偵測到語音")
+        assertEquals(VoiceState.Listening(), controller.state)
+        assertTrue(errors.isEmpty())
+        scheduler.firePending()
+
+        // 超過 maxSilentContinues(2) 第 3 次無聲且前面已有上屏文字 -> 安靜自動收起省電不跳錯誤
+        val sid4 = engine.startedSessions[3]
+        engine.currentListener?.onReadyForSpeech(sid4)
+        engine.currentListener?.onError(sid4, VoiceInputController.ERROR_SPEECH_TIMEOUT, "未偵測到語音")
+        assertEquals(VoiceState.Idle, controller.state)
+        assertTrue(errors.isEmpty())
+        assertEquals(listOf("前半段"), committed)
+    }
+
+    @Test
+    fun `連續聽寫續錄間隔期間點停止或取消應立即結束不再啟動新輪次`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            continuousMode = true,
+            onCommitText = { committed.add(it) }
+        )
+
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onFinalResult(sid1, "剛講完一句")
+        assertEquals(VoiceState.Listening(), controller.state)
+
+        // 在 150ms 續錄排程尚未觸發前按下停止 -> 立刻歸位 Idle，排程不得啟動
+        controller.stopListening()
+        assertEquals(VoiceState.Idle, controller.state)
+        scheduler.firePending()
+        assertEquals(1, engine.startedSessions.size)
+        assertEquals(listOf("剛講完一句"), committed)
+    }
+
+    @Test
+    fun `連續聽寫已上屏文字後按停止收尾遇無匹配應優雅結束不跳錯誤提示`() {
+        val engine = FakeVoiceEngine(available = true)
+        val scheduler = FakeTimeoutScheduler()
+        val committed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        val controller = VoiceInputController(
+            engine = engine,
+            hasRecordPermission = { true },
+            timeoutScheduler = scheduler,
+            continuousMode = true,
+            onCommitText = { committed.add(it) },
+            onErrorNotice = { errors.add(it) }
+        )
+
+        controller.toggle()
+        val sid1 = engine.startedSessions[0]
+        engine.currentListener?.onReadyForSpeech(sid1)
+        engine.currentListener?.onFinalResult(sid1, "已經說完的句子")
+        scheduler.firePending()
+
+        val sid2 = engine.startedSessions[1]
+        engine.currentListener?.onReadyForSpeech(sid2)
+        controller.stopListening()
+        engine.currentListener?.onError(sid2, VoiceInputController.ERROR_NO_MATCH, "沒有聽清楚")
+
+        assertEquals(listOf("已經說完的句子"), committed)
+        assertTrue(errors.isEmpty())
+        assertEquals(VoiceState.Idle, controller.state)
+    }
 }
